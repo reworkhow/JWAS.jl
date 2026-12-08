@@ -539,7 +539,7 @@ using Random
                     phenotypes,
                     chain_length=30,
                     burnin=10,
-                    output_samples_frequency=10,
+                    output_samples_frequency=5,
                     printout_frequency=31,
                     seed=2026,
                     fast_blocks=true,

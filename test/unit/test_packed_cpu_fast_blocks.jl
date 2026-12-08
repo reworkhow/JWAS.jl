@@ -175,5 +175,17 @@ end
             @test occursin("estimated marker memory usage exceeds", message)
             @test !ispath(unused)
         end
+
+        @testset "Dense fast blocks require a saved draw" begin
+            short_chain = cpu_block_test_error() do
+                fit("dense-short-chain"; storage=:dense, chain_length=3)
+            end
+            @test occursin("0 outer passes", short_chain)
+
+            infrequent = cpu_block_test_error() do
+                fit("dense-infrequent"; storage=:dense, burnin=1, output_samples_frequency=4)
+            end
+            @test occursin("output_samples_frequency", infrequent)
+        end
     end
 end

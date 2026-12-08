@@ -168,7 +168,7 @@ end
   * BayesC block residual updates use in-place BLAS with multipliers matching the genotype element type; floating-point rounding can change seeded trajectories.
   * If `seed`, defaulting to `false`, is provided, a reproducible sequence of numbers will be generated for random number generation.
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
-  * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`.
+  * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
   * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesC. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
   * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
@@ -375,12 +375,12 @@ function runMCMC(mme::MME,df;
             flush(stdout)
         end
     end
-    if packed_fast_blocks
+    if fast_blocks != false && RRM == false
         passes_after_burnin = mme.MCMCinfo.chain_length - burnin
         passes_after_burnin > 0 ||
-            throw(ArgumentError("Packed fast blocks require more outer passes ($(mme.MCMCinfo.chain_length)) than burnin ($burnin)."))
+            throw(ArgumentError("Fast blocks resolved to $(mme.MCMCinfo.chain_length) outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
         output_samples_frequency <= passes_after_burnin ||
-            throw(ArgumentError("Packed fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
+            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
     end
     ############################################################################
     # Adhoc functions

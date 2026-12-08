@@ -120,7 +120,7 @@ end
         exact_model,
         phenotypes;
         chain_length=6,
-        output_samples_frequency=10,
+        output_samples_frequency=1,
         output_folder="test_independent_blocks_exact",
         seed=123,
         fast_blocks=true,
@@ -136,7 +136,7 @@ end
         independent_model,
         phenotypes;
         chain_length=6,
-        output_samples_frequency=10,
+        output_samples_frequency=1,
         output_folder="test_independent_blocks_enabled",
         seed=123,
         fast_blocks=true,
@@ -163,7 +163,7 @@ end
         explicit_model,
         phenotypes;
         chain_length=6,
-        output_samples_frequency=10,
+        output_samples_frequency=1,
         output_folder="test_independent_blocks_explicit",
         seed=123,
         fast_blocks=[1, 3, 5],
@@ -180,7 +180,7 @@ end
         bayesr_model,
         phenotypes;
         chain_length=6,
-        output_samples_frequency=10,
+        output_samples_frequency=1,
         output_folder="test_independent_blocks_bayesr",
         seed=123,
         fast_blocks=[1, 3, 5],
