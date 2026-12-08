@@ -55,8 +55,8 @@ For large data, prefer `:lowmem`/`:auto` with appropriate `tmpdir`.
 - `prefix.obsid.txt`, `prefix.markerid.txt` — individual and marker IDs
 - `prefix.mean.f32`, `prefix.xpRinvx.f32`, `prefix.afreq.f32` — precomputed values
 
-After QC, markers are stored in column order. For 50 individuals, each marker occupies ~13 bytes
-(4 bits per individual, rounded up).
+After QC, markers are stored in column order. For 50 individuals, each marker occupies 13 bytes
+(two bits per individual, rounded up to a whole byte).
 
 ## 4. Loading: `get_genotypes(prefix; storage=:stream)`
 
@@ -111,7 +111,8 @@ Code: `src/1.JWAS/src/MCMC/MCMC_BayesianAlphabet.jl`, lines 108–124 (inside `M
 
 - Single-trait analysis only
 - Method: BayesC only
-- `fast_blocks=false` only
+- Ordinary sweeps on CPU or Metal
+- Sequential fast blocks on Metal, with optional saved Gram matrices. See [Metal compute for packed BayesC](streaming_genotype_backend.md#Metal-compute-for-packed-BayesC).
 - Unit residual weights only
 - Float32 only (`double_precision=false`)
 - Complete genomic data only (no single-step)

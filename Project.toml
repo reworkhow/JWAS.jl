@@ -18,9 +18,16 @@ Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
 ProgressMeter = "92933f4c-e287-5a05-a399-4b506db050ca"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Revise = "295af30f-e4ad-537b-8983-00126c2a3abe"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 SparseArrays = "2f01184e-e22b-5df5-ae63-d93ebab69eaf"
 StatsBase = "2913bbd2-ae8a-5f71-8c99-4fb6c76f3a91"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
+
+[weakdeps]
+Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
+
+[extensions]
+JWASMetalExt = "Metal"
 
 [compat]
 CSV = "0.5, 0.6, 0.7, 0.8, 0.10"
@@ -30,6 +37,7 @@ Distributions = "0.21, 0.22, 0.23, 0.24, 0.25"
 GSL = "1.0.1"
 HTTP = "1.10.19"
 Kronecker = "0.5.5"
+Metal = "1.13"
 Plots = "1.41.1"
 ProgressMeter = "1.0, 1.1, 1.2"
 Revise = "3.9.0"

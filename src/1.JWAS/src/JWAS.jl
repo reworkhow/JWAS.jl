@@ -111,6 +111,9 @@ end
             double_precision                = infer_run_double_precision(model),
             fast_blocks                     = false,
             independent_blocks              = false,
+            packed_compute::Symbol          = :cpu,
+            packed_block_size::Int           = 256,
+            packed_gram_cache                = nothing,
             memory_guard                    = :error,
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
@@ -165,6 +168,8 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
+  * `packed_compute=:metal` enables experimental Metal computation for single-trait packed BayesC. Load Metal before the run. `packed_block_size` sets the tile width for ordinary sweeps. For repeated within-block updates, use `fast_blocks` to select the block boundaries as for dense genotypes.
+  * `packed_gram_cache` optionally names a reusable Gram file for packed Metal fast blocks. JWAS builds it on the first run and validates and loads it on subsequent runs.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
@@ -203,6 +208,9 @@ function runMCMC(mme::MME,df;
                     only(mme.M).genotypes isa Matrix{double_precision ? Float64 : Float32} &&
                     !single_step_analysis && RRM == false && !heterogeneous_residuals),
                 independent_blocks              = false,
+                packed_compute::Symbol          = :cpu,
+                packed_block_size::Int           = 256,
+                packed_gram_cache::Union{Nothing,AbstractString} = nothing,
                 memory_guard                    = :error,
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
@@ -217,6 +225,30 @@ function runMCMC(mme::MME,df;
                 estimate_variance               = true,   #this has been moved to build_MME() and set_random()
                 categorical_trait               = false,  #this has been moved to build_model()
                 censored_trait                  = false)  #this has been moved to build_model()
+
+    packed_compute in (:cpu, :metal) ||
+        throw(ArgumentError("packed_compute must be :cpu or :metal."))
+    packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
+    packed_fast_blocks = packed_compute === :metal && fast_blocks != false
+    if packed_gram_cache !== nothing
+        packed_fast_blocks ||
+            throw(ArgumentError("packed_gram_cache requires packed_compute=:metal and fast_blocks."))
+        isempty(packed_gram_cache) && throw(ArgumentError("packed_gram_cache must be a nonempty path."))
+    end
+    metal_extension = nothing
+    if packed_compute === :metal
+        (mme.M != 0 && length(mme.M) == 1 && only(mme.M).storage_mode === :stream &&
+         only(mme.M).method == "BayesC" && !only(mme.M).isGRM && mme.nModels == 1) ||
+            throw(ArgumentError("packed_compute=:metal requires single-trait BayesC with one storage=:stream genotype term."))
+        (independent_blocks == false && RRM == false &&
+         single_step_analysis == false && double_precision == false) ||
+            throw(ArgumentError("packed_compute=:metal requires sequential Float32 updates without RRM or single-step analysis."))
+        if isdefined(Base, :get_extension)
+            metal_extension = Base.get_extension(@__MODULE__, :JWASMetalExt)
+        end
+        metal_extension === nothing &&
+            throw(ArgumentError("packed_compute=:metal requires the optional Metal extension. Install and load Metal on an Apple GPU with Julia 1.10 or later."))
+    end
 
     # Conventional models have no genotype storage to share.
     shared_genotypes = shared_genotypes && mme.M != 0
@@ -297,7 +329,7 @@ function runMCMC(mme::MME,df;
     #       3)output individual IDs; 4)Priors  5)Prediction equation
     #       in the Whole Dataset.
     ############################################################################
-    errors_args(mme)       #check errors in function arguments
+    errors_args(mme; allow_packed_fast_blocks=packed_fast_blocks)
     df=check_pedigree_genotypes_phenotypes(mme,df,pedigree)
     prediction_setup(mme)  #set prediction equation, defaulting to genetic values
     check_outputID(mme)    #check individual of interest for prediction
@@ -336,6 +368,9 @@ function runMCMC(mme::MME,df;
             println("BLOCK SIZE: $block_size")
             flush(stdout)
         end
+    end
+    if packed_fast_blocks && mme.MCMCinfo.chain_length <= burnin
+        throw(ArgumentError("Packed Metal fast blocks requires more outer passes ($(mme.MCMCinfo.chain_length)) than burnin ($burnin)."))
     end
     ############################################################################
     # Adhoc functions
@@ -493,10 +528,21 @@ function runMCMC(mme::MME,df;
             end
 
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
+            packed_extra = if metal_extension !== nothing
+                bytes = if packed_fast_blocks
+                    metal_extension.fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks)
+                else
+                    metal_extension.workspace_bytes(Mi.stream_backend, packed_block_size)
+                end
+                context_str *= ", packed_compute=metal, workspace=$(format_bytes_human(bytes))"
+                bytes
+            else
+                Int128(0)
+            end
             check_marker_memory_guard!(;
                                        mode=guard_mode,
                                        ratio=memory_guard_ratio,
-                                       estimated_bytes=est.bytes_total + retained_extra,
+                                       estimated_bytes=est.bytes_total + retained_extra + packed_extra,
                                        total_memory_bytes=total_memory_bytes,
                                        context_string=context_str)
         end
@@ -506,7 +552,19 @@ function runMCMC(mme::MME,df;
     ############################################################################
     describe(mme)
     if RRM == false
-        mme.output=MCMC_BayesianAlphabet(mme,df)
+        packed_workspace = nothing
+        if metal_extension !== nothing
+            println("Preparing packed Metal workspace.")
+            flush(stdout)
+            backend = only(mme.M).stream_backend
+            setup_seconds = @elapsed packed_workspace = if packed_fast_blocks
+                metal_extension.make_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
+            else
+                metal_extension.make_workspace(backend, packed_block_size)
+            end
+            println("Packed Metal workspace setup completed in ", round(setup_seconds; digits=3), " seconds.")
+        end
+        mme.output=MCMC_BayesianAlphabet(mme,df; packed_workspace)
     else
         mme.output=MCMC_BayesianAlphabet_RRM(mme,df,
                                   Φ                        = RRM,

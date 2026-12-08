@@ -1,7 +1,7 @@
 ################################################################################
 #MCMC for RR-BLUP, GBLUP, BayesABC, and conventional (no markers) methods
 ################################################################################
-function MCMC_BayesianAlphabet(mme,df)
+function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     ############################################################################
     chain_length             = mme.MCMCinfo.chain_length
     burnin                   = mme.MCMCinfo.burnin
@@ -246,16 +246,14 @@ function MCMC_BayesianAlphabet(mme,df)
                                 MTBayesABC_block!(Mi,wArray,mme.R.val,locus_effect_variances,invweights,mme.MCMCinfo.independent_blocks)
                             end
                         end
+                    elseif packed_workspace !== nothing
+                        packed_bayesc_sweep!(packed_workspace,Mi,ycorr,mme.R.val,locus_effect_variances)
+                    elseif Mi.storage_mode == :stream
+                        BayesABC_streaming!(Mi,ycorr,mme.R.val,locus_effect_variances)
+                    elseif fast_blocks == false
+                        BayesABC!(Mi,ycorr,mme.R.val,locus_effect_variances)
                     else
-                        if fast_blocks == false
-                            if Mi.storage_mode == :stream
-                                BayesABC_streaming!(Mi,ycorr,mme.R.val,locus_effect_variances)
-                            else
-                                BayesABC!(Mi,ycorr,mme.R.val,locus_effect_variances)
-                            end
-                        else
-                            BayesABC_block!(Mi,ycorr,mme.R.val,locus_effect_variances,invweights,mme.MCMCinfo.independent_blocks)
-                        end
+                        BayesABC_block!(Mi,ycorr,mme.R.val,locus_effect_variances,invweights,mme.MCMCinfo.independent_blocks)
                     end
                 elseif Mi.method == "BayesR"
                     if is_multi_trait
