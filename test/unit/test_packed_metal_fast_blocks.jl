@@ -221,6 +221,28 @@ if get(ENV, "RUN_METAL_TESTS", "false") == "true"
                 @test read(cache) == original
             end
 
+            @testset "CPU and Metal can load each other's Gram cache" begin
+                metal_stamp = stat(cache)
+                cpu_reuse = run_metal_block_test(prefix, phenotypes, joinpath(tmpdir, "cpu-reuse");
+                    packed_compute=:cpu, packed_gram_cache=cache, starting_value)
+                @test stat(cache).inode == metal_stamp.inode
+                @test stat(cache).mtime == metal_stamp.mtime
+
+                cpu_cache = joinpath(tmpdir, "cpu-built.gram")
+                cpu_fresh = run_metal_block_test(prefix, phenotypes, joinpath(tmpdir, "cpu-fresh");
+                    packed_compute=:cpu, packed_gram_cache=cpu_cache, starting_value)
+                cpu_stamp = stat(cpu_cache)
+                metal_reuse = run_metal_block_test(prefix, phenotypes, joinpath(tmpdir, "metal-reuse");
+                    packed_gram_cache=cpu_cache, starting_value)
+                @test stat(cpu_cache).inode == cpu_stamp.inode
+                @test stat(cpu_cache).mtime == cpu_stamp.mtime
+                for (left, right) in ((cpu_reuse, cpu_fresh), (cpu_fresh, metal_reuse))
+                    joined = join_metal_block_test_markers(left, right, marker_ids)
+                    @test all(isapprox.(joined.Estimate, joined.Estimate_1; atol=5e-5, rtol=1e-4))
+                    @test joined.Model_Frequency == joined.Model_Frequency_1
+                end
+            end
+
             @testset "Explicit irregular blocks agree with the dense sampler" begin
                 # Starts produce widths 3, 2, 3. Explicit starts count outer passes.
                 settings = (; fast_blocks=[1, 4, 6], chain_length=4, seed=314, starting_value,

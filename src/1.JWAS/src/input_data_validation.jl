@@ -6,7 +6,7 @@
 # 4) priors
 # 6) starting values
 ################################################################################
-function errors_args(mme; allow_packed_fast_blocks::Bool=false)
+function errors_args(mme)
     if mme.mmePos != 1
       error("Please build your model again using the function build_model().")
     end
@@ -89,9 +89,6 @@ function errors_args(mme; allow_packed_fast_blocks::Bool=false)
                 end
                 if mme.nModels != 1
                     error("storage=:stream MVP supports single-trait analysis only.")
-                end
-                if mme.MCMCinfo.fast_blocks != false && !allow_packed_fast_blocks
-                    error("storage=:stream requires packed_compute=:metal for fast_blocks.")
                 end
                 if mme.MCMCinfo.double_precision == true
                     error("storage=:stream MVP supports Float32 only (double_precision=false).")

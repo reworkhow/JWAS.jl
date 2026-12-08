@@ -112,7 +112,7 @@ Code: `src/1.JWAS/src/MCMC/MCMC_BayesianAlphabet.jl`, lines 108–124 (inside `M
 - Single-trait analysis only
 - Method: BayesC only
 - Ordinary sweeps on CPU or Metal
-- Sequential fast blocks on Metal, with optional saved Gram matrices. See [Metal compute for packed BayesC](streaming_genotype_backend.md#Metal-compute-for-packed-BayesC).
+- Sequential fast blocks on CPU or Metal, with optional saved Gram matrices. See [Fast blocks with a reusable Gram cache](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - Unit residual weights only
 - Float32 only (`double_precision=false`)
 - Complete genomic data only (no single-step)

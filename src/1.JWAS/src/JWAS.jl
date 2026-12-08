@@ -31,6 +31,8 @@ include("markers/tools4genotypes.jl")
 include("markers/streaming_genotypes.jl")
 include("markers/readgenotypes.jl")
 include("markers/BayesianAlphabet/BayesABC.jl")
+include("markers/packed_gram_cache.jl")
+include("markers/packed_fast_blocks_cpu.jl")
 include("markers/BayesianAlphabet/BayesR.jl")
 include("markers/BayesianAlphabet/BayesC0L.jl")
 include("markers/BayesianAlphabet/GBLUP.jl")
@@ -168,8 +170,8 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute=:metal` enables experimental Metal computation for single-trait packed BayesC. Load Metal before the run. `packed_block_size` sets the tile width for ordinary sweeps. For repeated within-block updates, use `fast_blocks` to select the block boundaries as for dense genotypes.
-  * `packed_gram_cache` optionally names a reusable Gram file for packed Metal fast blocks. JWAS builds it on the first run and validates and loads it on subsequent runs.
+  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesC. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
+  * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
@@ -229,20 +231,24 @@ function runMCMC(mme::MME,df;
     packed_compute in (:cpu, :metal) ||
         throw(ArgumentError("packed_compute must be :cpu or :metal."))
     packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
-    packed_fast_blocks = packed_compute === :metal && fast_blocks != false
+    packed_fast_blocks = fast_blocks != false && mme.M != 0 &&
+                         any(geno -> geno.storage_mode === :stream, mme.M)
     if packed_gram_cache !== nothing
         packed_fast_blocks ||
-            throw(ArgumentError("packed_gram_cache requires packed_compute=:metal and fast_blocks."))
+            throw(ArgumentError("packed_gram_cache requires storage=:stream and fast_blocks."))
         isempty(packed_gram_cache) && throw(ArgumentError("packed_gram_cache must be a nonempty path."))
     end
     metal_extension = nothing
-    if packed_compute === :metal
+    if packed_compute === :metal || packed_fast_blocks
+        packed_mode = packed_compute === :metal ? "packed_compute=:metal" : "Packed CPU fast blocks"
         (mme.M != 0 && length(mme.M) == 1 && only(mme.M).storage_mode === :stream &&
          only(mme.M).method == "BayesC" && !only(mme.M).isGRM && mme.nModels == 1) ||
-            throw(ArgumentError("packed_compute=:metal requires single-trait BayesC with one storage=:stream genotype term."))
+            throw(ArgumentError("$packed_mode requires single-trait BayesC with one storage=:stream genotype term."))
         (independent_blocks == false && RRM == false &&
          single_step_analysis == false && double_precision == false) ||
-            throw(ArgumentError("packed_compute=:metal requires sequential Float32 updates without RRM or single-step analysis."))
+            throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
+    end
+    if packed_compute === :metal
         if isdefined(Base, :get_extension)
             metal_extension = Base.get_extension(@__MODULE__, :JWASMetalExt)
         end
@@ -329,7 +335,7 @@ function runMCMC(mme::MME,df;
     #       3)output individual IDs; 4)Priors  5)Prediction equation
     #       in the Whole Dataset.
     ############################################################################
-    errors_args(mme; allow_packed_fast_blocks=packed_fast_blocks)
+    errors_args(mme)
     df=check_pedigree_genotypes_phenotypes(mme,df,pedigree)
     prediction_setup(mme)  #set prediction equation, defaulting to genetic values
     check_outputID(mme)    #check individual of interest for prediction
@@ -369,8 +375,12 @@ function runMCMC(mme::MME,df;
             flush(stdout)
         end
     end
-    if packed_fast_blocks && mme.MCMCinfo.chain_length <= burnin
-        throw(ArgumentError("Packed Metal fast blocks requires more outer passes ($(mme.MCMCinfo.chain_length)) than burnin ($burnin)."))
+    if packed_fast_blocks
+        passes_after_burnin = mme.MCMCinfo.chain_length - burnin
+        passes_after_burnin > 0 ||
+            throw(ArgumentError("Packed fast blocks require more outer passes ($(mme.MCMCinfo.chain_length)) than burnin ($burnin)."))
+        output_samples_frequency <= passes_after_burnin ||
+            throw(ArgumentError("Packed fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
     end
     ############################################################################
     # Adhoc functions
@@ -528,13 +538,15 @@ function runMCMC(mme::MME,df;
             end
 
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
-            packed_extra = if metal_extension !== nothing
-                bytes = if packed_fast_blocks
+            packed_extra = if packed_fast_blocks || metal_extension !== nothing
+                bytes = if metal_extension === nothing
+                    cpu_fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks)
+                elseif packed_fast_blocks
                     metal_extension.fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks)
                 else
                     metal_extension.workspace_bytes(Mi.stream_backend, packed_block_size)
                 end
-                context_str *= ", packed_compute=metal, workspace=$(format_bytes_human(bytes))"
+                context_str *= ", packed_compute=$packed_compute, workspace=$(format_bytes_human(bytes))"
                 bytes
             else
                 Int128(0)
@@ -553,18 +565,27 @@ function runMCMC(mme::MME,df;
     describe(mme)
     if RRM == false
         packed_workspace = nothing
-        if metal_extension !== nothing
-            println("Preparing packed Metal workspace.")
+        if packed_fast_blocks || metal_extension !== nothing
+            compute_label = metal_extension === nothing ? "CPU" : "Metal"
+            println("Preparing packed $compute_label workspace.")
             flush(stdout)
             backend = only(mme.M).stream_backend
-            setup_seconds = @elapsed packed_workspace = if packed_fast_blocks
+            setup_seconds = @elapsed packed_workspace = if metal_extension === nothing
+                make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
+            elseif packed_fast_blocks
                 metal_extension.make_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             else
                 metal_extension.make_workspace(backend, packed_block_size)
             end
-            println("Packed Metal workspace setup completed in ", round(setup_seconds; digits=3), " seconds.")
+            println("Packed $compute_label workspace setup completed in ", round(setup_seconds; digits=3), " seconds.")
         end
-        mme.output=MCMC_BayesianAlphabet(mme,df; packed_workspace)
+        try
+            mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
+        finally
+            if packed_workspace isa CPUPackedFastBlockWorkspace
+                release_cpu_fast_block_buffers!(packed_workspace)
+            end
+        end
     else
         mme.output=MCMC_BayesianAlphabet_RRM(mme,df,
                                   Φ                        = RRM,

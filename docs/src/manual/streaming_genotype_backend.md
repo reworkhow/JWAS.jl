@@ -17,7 +17,7 @@ original BayesC in JWAS.
 - Single-trait analysis only
 - Method: `BayesC` only
 - Ordinary sweeps on CPU or Metal
-- Sequential fast blocks on Metal
+- Sequential fast blocks on CPU or Metal
 - Unit residual weights only
 - `double_precision=false` only
 - Complete genomic data only (no single-step)
@@ -168,35 +168,43 @@ uses about 510 MB of host RAM. Float32 reductions can
 change seeded draws through rounding. Compare posterior summaries and time per
 full sweep for your workload.
 
-### Fast blocks with a reusable Gram cache
+## Fast blocks with a reusable Gram cache
 
 Use a fresh packed BayesC model for each fit and set `fast_blocks=true` to use
 the dense fast-block schedule. A numeric width or explicit vector of block
 starts works as it does for dense genotypes.
 
 ```julia
-using JWAS, Metal
+using JWAS
 
 out = runMCMC(model, phenotypes;
-              packed_compute=:metal, fast_blocks=true,
+              packed_compute=:cpu, fast_blocks=true,
               packed_gram_cache="genotypes.fast-blocks.gram",
               chain_length=100_000, output_samples_frequency=1,
               output_folder="results_packed_fast_blocks",
               output_marker_effect_samples=false, seed=314)
 ```
 
-Metal decodes one genotype block and projects the current residual against it.
-JWAS then draws ordered marker effects within that block and updates the
-projection using the cached cross-products. The GPU applies the net changes to
-the residual before the next block. `fast_blocks` sets the block width for this
-schedule. With automatic block widths, JWAS divides `chain_length` by the
-width to get the number of outer passes. Burn-in and sample frequency then
-count outer passes.
+The CPU backend reads one packed block and decodes it to a reusable Float32
+tile. On Julia 1.10 and later it can decode independent columns on multiple
+Julia threads. BLAS computes the Gram products and residual projections.
+To use the GPU backend on Apple silicon, load `Metal` and select
+`packed_compute=:metal`. Metal decodes the tile, projects the residual, and
+applies the final residual update on the GPU. Both backends draw marker
+effects in order on the CPU and use the within-block Gram matrix in RAM.
+
+`fast_blocks=true` picks a width from the individual count. For this or a
+numeric width, JWAS divides `chain_length` by the width and rounds down to
+get the number of outer passes. With explicit block starts, `chain_length`
+gives the number of outer passes directly. Burn-in and sample frequency
+count outer passes. Set the sample frequency to at most the number of
+passes after burn-in to save a posterior draw.
 
 `packed_gram_cache` saves the Float32 cross-products on the first fit and
 loads them on later fits with the same packed file, centering data, and block
-boundaries. The cache file can be kept across seeds and phenotypes with
-aligned IDs. An incompatible or damaged cache raises an error and remains
+boundaries. CPU and Metal can share the same file across fits, seeds, and
+phenotypes with aligned IDs. Independent Float32 calculations can differ
+through rounding. An incompatible or damaged cache raises an error and remains
 available on disk. The default `nothing` builds the cache in memory for the
 fit. At one million SNPs and 1,000-SNP blocks, the cache occupies about 4 GB
 in memory and on disk. The packed genotype file is separate.
@@ -284,6 +292,6 @@ Interpretation:
 
 ## Notes
 
-- Streaming support for non-unit weights and CPU fast blocks is planned as follow-up work.
+- The streaming samplers require unit residual weights.
 - For algorithmic memory/speed derivations, see
   [Handling Large Genotype Data Without Loading the Full Matrix into Memory](large_genotype_data_streaming.md).

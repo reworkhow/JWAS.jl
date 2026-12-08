@@ -4,7 +4,8 @@ import JWAS, Metal
 using LinearAlgebra: BLAS, mul!
 using ProgressMeter: @showprogress
 
-include("packed_gram_cache.jl")
+using JWAS: marker_block_width, fast_block_gram_shape, load_or_build_fast_gram!,
+            set_fast_block_diagonals!
 
 struct MetalPackedWorkspace{G,H}
     backend::JWAS.Packed2BitBackend
@@ -35,22 +36,6 @@ function workspace_bytes(backend, block_size)
     width = Int128(min(block_size, backend.nMarkers))
     tiles = cld(backend.nMarkers, width)
     return metal_buffer_bytes(backend, width) + sizeof(Float32) * tiles * gram_cache_entries(width)
-end
-
-function marker_block_width(backend, block_starts, block)
-    next_start = block < length(block_starts) ? block_starts[block+1] : backend.nMarkers + 1
-    return next_start - block_starts[block]
-end
-
-function fast_block_gram_shape(backend, block_starts)
-    max_width = 0
-    entries = Int128(0)
-    for block in eachindex(block_starts)
-        width = marker_block_width(backend, block_starts, block)
-        max_width = max(max_width, width)
-        entries += Int128(width)^2
-    end
-    return max_width, entries
 end
 
 function fast_block_tile_width(width)
@@ -212,19 +197,6 @@ function build_fast_block_grams!(grams, w)
                 destination += count^2
             end
         end
-    end
-    return nothing
-end
-
-function set_fast_block_diagonals!(w)
-    # Match each projection update to the packed column norm used in the conditional.
-    offset = 0
-    for (block, first_marker) in enumerate(w.block_starts)
-        count = marker_block_width(w.backend, w.block_starts, block)
-        for k in 1:count
-            w.grams[offset + (k-1)*count + k] = w.backend.xpRinvx[first_marker+k-1]
-        end
-        offset += count^2
     end
     return nothing
 end

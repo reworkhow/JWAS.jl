@@ -78,7 +78,7 @@ function publish_fast_gram_cache(path, header, grams, backend, block_starts)
     end
 end
 
-function load_or_build_fast_gram!(build!, grams::Vector{Float32}, backend::JWAS.Packed2BitBackend,
+function load_or_build_fast_gram!(build!, grams::Vector{Float32}, backend::Packed2BitBackend,
                                   block_starts, cache_path)
     if cache_path === nothing
         build!(grams)
@@ -99,4 +99,33 @@ function load_or_build_fast_gram!(build!, grams::Vector{Float32}, backend::JWAS.
     read_fast_gram_cache!(grams, path, header)
     verify_fast_gram_source(header, grams, backend, block_starts)
     return :loaded
+end
+
+function marker_block_width(backend, block_starts, block)
+    next_start = block < length(block_starts) ? block_starts[block+1] : backend.nMarkers + 1
+    return next_start - block_starts[block]
+end
+
+function fast_block_gram_shape(backend, block_starts)
+    max_width = 0
+    entries = Int128(0)
+    for block in eachindex(block_starts)
+        width = marker_block_width(backend, block_starts, block)
+        max_width = max(max_width, width)
+        entries += Int128(width)^2
+    end
+    return max_width, entries
+end
+
+function set_fast_block_diagonals!(w)
+    # Match each projection update to the packed column norm used in the conditional.
+    offset = 0
+    for (block, first_marker) in enumerate(w.block_starts)
+        count = marker_block_width(w.backend, w.block_starts, block)
+        for k in 1:count
+            w.grams[offset + (k-1)*count + k] = w.backend.xpRinvx[first_marker+k-1]
+        end
+        offset += count^2
+    end
+    return nothing
 end
