@@ -15,6 +15,7 @@ function MCMC_BayesianAlphabet(mme,df)
     missing_phenotypes       = mme.MCMCinfo.missing_phenotypes
     causal_structure         = mme.causal_structure
     is_multi_trait           = mme.nModels != 1
+    has_nonunit_weights      = !is_multi_trait && invweights !== false && !is_unit_weights(invweights)
     fast_blocks              = mme.MCMCinfo.fast_blocks
     if is_multi_trait && mme.M != 0
         for Mi in mme.M
@@ -210,8 +211,11 @@ function MCMC_BayesianAlphabet(mme,df)
         ycorr[:] = ycorr + mme.X*mme.sol
         if is_multi_trait
             mme.mmeRhs =  mme.X'Ri*ycorr
+        elseif has_nonunit_weights
+            # Apply weights to the residuals before the sparse matrix product.
+            mme.mmeRhs = mme.X' * (invweights .* ycorr)
         else
-            mme.mmeRhs = (invweights == false) ? mme.X'ycorr : mme.X'Diagonal(invweights)*ycorr
+            mme.mmeRhs = mme.X' * ycorr
         end
         # 1.3 Gibbs sampler
         if is_multi_trait

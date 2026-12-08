@@ -336,8 +336,10 @@ function getMME(mme::MME, df::DataFrame)
     mme.ySparse = ySparse
 
     if mme.nModels==1     #single-trait (lambda version)
-        mme.mmeLhs = X'*Diagonal(mme.invweights)*X
-        mme.mmeRhs = X'*Diagonal(mme.invweights)*ySparse
+        # Scale the rows of the sparse design before transposing it.
+        weighted_X = is_unit_weights(mme.invweights) ? X : Diagonal(mme.invweights) * X
+        mme.mmeLhs = weighted_X' * X
+        mme.mmeRhs = weighted_X' * ySparse
     elseif mme.nModels>1  #multi-trait
     #Ri of size (nind x ntraits)^2, the inverse of the variance of the random
     #vector of errors, is generated based on the phenotype missing patterns,

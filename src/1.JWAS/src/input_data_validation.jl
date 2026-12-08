@@ -474,9 +474,11 @@ function make_incidence_matrices(mme,df_whole,train_index)
     #***************************************************************************
     #Training data
     #***************************************************************************
+    train_sel = falses(size(df_whole, 1))
+    train_sel[train_index] .= true
+    train_rows = repeat(train_sel, mme.nModels)
     for term in mme.modelTerms
-        train_sel = [i in train_index for i=1:size(df_whole,1)]
-        term.X = term.X[repeat(train_sel,mme.nModels),:]
+        term.X = term.X[train_rows, :]
     end
     df = df_whole[train_index,:]
     #require all levels for output id being observed in training data
