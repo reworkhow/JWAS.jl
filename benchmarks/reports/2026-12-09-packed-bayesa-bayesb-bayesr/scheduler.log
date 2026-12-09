@@ -1,0 +1,73 @@
+2026-12-09T14:27:20 START BayesA dense seed=64001 free_memory=86% disk=134.4GiB
+2026-12-09T14:27:54 DONE BayesA dense seed=64001 fit=6.237s peak_footprint=10.95GiB peak_RSS=11.24GiB swaps=0 gram=unused output=15628128B
+2026-12-09T14:27:54 START BayesA dense seed=64002 free_memory=86% disk=134.3GiB
+2026-12-09T14:28:27 DONE BayesA dense seed=64002 fit=6.439s peak_footprint=11.54GiB peak_RSS=11.82GiB swaps=0 gram=unused output=15627175B
+2026-12-09T14:28:27 START BayesA packed-cpu seed=64001 free_memory=86% disk=134.3GiB
+2026-12-09T14:29:19 DONE BayesA packed-cpu seed=64001 fit=32.338s peak_footprint=0.86GiB peak_RSS=1.10GiB swaps=0 gram=unused output=15627267B
+2026-12-09T14:29:19 START BayesA packed-cpu seed=64002 free_memory=86% disk=134.3GiB
+2026-12-09T14:30:11 DONE BayesA packed-cpu seed=64002 fit=32.261s peak_footprint=0.73GiB peak_RSS=1.03GiB swaps=0 gram=unused output=15626503B
+2026-12-09T14:30:11 START BayesA packed-metal seed=64001 free_memory=86% disk=134.3GiB
+2026-12-09T14:31:05 DONE BayesA packed-metal seed=64001 fit=4.989s peak_footprint=1.15GiB peak_RSS=1.55GiB swaps=0 gram=unused output=15627454B
+2026-12-09T14:31:05 START BayesA packed-metal seed=64002 free_memory=86% disk=134.3GiB
+2026-12-09T14:31:45 DONE BayesA packed-metal seed=64002 fit=4.889s peak_footprint=1.17GiB peak_RSS=1.55GiB swaps=0 gram=unused output=15627547B
+2026-12-09T14:31:45 START BayesA dense-fast seed=64001 free_memory=86% disk=134.3GiB
+2026-12-09T14:32:37 DONE BayesA dense-fast seed=64001 fit=24.440s peak_footprint=20.55GiB peak_RSS=21.60GiB swaps=0 gram=unused output=15626761B
+2026-12-09T14:32:37 START BayesA dense-fast seed=64002 free_memory=86% disk=134.3GiB
+2026-12-09T14:33:25 DONE BayesA dense-fast seed=64002 fit=22.692s peak_footprint=20.49GiB peak_RSS=20.76GiB swaps=0 gram=unused output=15627150B
+2026-12-09T14:33:25 START BayesA packed-cpu-fast seed=64001 free_memory=86% disk=134.2GiB
+2026-12-09T14:34:05 DONE BayesA packed-cpu-fast seed=64001 fit=20.330s peak_footprint=0.97GiB peak_RSS=1.21GiB swaps=0 gram=build output=15627028B
+2026-12-09T14:34:05 START BayesA packed-cpu-fast seed=64002 free_memory=86% disk=134.2GiB
+2026-12-09T14:34:41 DONE BayesA packed-cpu-fast seed=64002 fit=16.749s peak_footprint=0.95GiB peak_RSS=1.20GiB swaps=0 gram=reuse output=15627758B
+2026-12-09T14:34:41 START BayesA packed-metal-fast seed=64001 free_memory=86% disk=134.1GiB
+2026-12-09T14:35:30 DONE BayesA packed-metal-fast seed=64001 fit=15.486s peak_footprint=1.23GiB peak_RSS=1.56GiB swaps=0 gram=reuse output=15626327B
+2026-12-09T14:35:30 START BayesA packed-metal-fast seed=64002 free_memory=86% disk=134.1GiB
+2026-12-09T14:36:19 DONE BayesA packed-metal-fast seed=64002 fit=15.256s peak_footprint=1.17GiB peak_RSS=1.55GiB swaps=0 gram=reuse output=15627922B
+2026-12-09T14:36:19 START BayesB dense seed=64001 free_memory=86% disk=134.1GiB
+2026-12-09T14:36:49 DONE BayesB dense seed=64001 fit=4.533s peak_footprint=11.69GiB peak_RSS=11.95GiB swaps=0 gram=unused output=15199853B
+2026-12-09T14:36:49 START BayesB dense seed=64002 free_memory=86% disk=134.1GiB
+2026-12-09T14:37:20 DONE BayesB dense seed=64002 fit=4.416s peak_footprint=11.18GiB peak_RSS=11.45GiB swaps=0 gram=unused output=15200667B
+2026-12-09T14:37:20 START BayesB packed-cpu seed=64001 free_memory=86% disk=134.1GiB
+2026-12-09T14:38:11 DONE BayesB packed-cpu seed=64001 fit=30.468s peak_footprint=0.88GiB peak_RSS=1.11GiB swaps=0 gram=unused output=15200818B
+2026-12-09T14:38:11 START BayesB packed-cpu seed=64002 free_memory=86% disk=134.1GiB
+2026-12-09T14:39:03 DONE BayesB packed-cpu seed=64002 fit=30.498s peak_footprint=0.80GiB peak_RSS=1.05GiB swaps=0 gram=unused output=15200966B
+2026-12-09T14:39:03 START BayesB packed-metal seed=64001 free_memory=86% disk=134.1GiB
+2026-12-09T14:39:42 DONE BayesB packed-metal seed=64001 fit=4.934s peak_footprint=1.14GiB peak_RSS=1.54GiB swaps=0 gram=unused output=15201277B
+2026-12-09T14:39:42 START BayesB packed-metal seed=64002 free_memory=86% disk=134.0GiB
+2026-12-09T14:40:22 DONE BayesB packed-metal seed=64002 fit=4.896s peak_footprint=1.17GiB peak_RSS=1.55GiB swaps=0 gram=unused output=15200980B
+2026-12-09T14:40:22 START BayesB dense-fast seed=64001 free_memory=86% disk=134.0GiB
+2026-12-09T14:41:05 DONE BayesB dense-fast seed=64001 fit=17.866s peak_footprint=20.39GiB peak_RSS=20.67GiB swaps=0 gram=unused output=15201096B
+2026-12-09T14:41:05 START BayesB dense-fast seed=64002 free_memory=86% disk=134.0GiB
+2026-12-09T14:41:50 DONE BayesB dense-fast seed=64002 fit=17.846s peak_footprint=20.36GiB peak_RSS=20.64GiB swaps=0 gram=unused output=15200056B
+2026-12-09T14:41:50 START BayesB packed-cpu-fast seed=64001 free_memory=86% disk=134.0GiB
+2026-12-09T14:42:21 DONE BayesB packed-cpu-fast seed=64001 fit=11.663s peak_footprint=0.99GiB peak_RSS=1.21GiB swaps=0 gram=reuse output=15201019B
+2026-12-09T14:42:21 START BayesB packed-cpu-fast seed=64002 free_memory=86% disk=134.0GiB
+2026-12-09T14:42:51 DONE BayesB packed-cpu-fast seed=64002 fit=11.701s peak_footprint=0.98GiB peak_RSS=1.21GiB swaps=0 gram=reuse output=15199805B
+2026-12-09T14:42:51 START BayesB packed-metal-fast seed=64001 free_memory=86% disk=134.0GiB
+2026-12-09T14:43:37 DONE BayesB packed-metal-fast seed=64001 fit=9.871s peak_footprint=1.19GiB peak_RSS=1.56GiB swaps=0 gram=reuse output=15201077B
+2026-12-09T14:43:37 START BayesB packed-metal-fast seed=64002 free_memory=86% disk=134.0GiB
+2026-12-09T14:44:19 DONE BayesB packed-metal-fast seed=64002 fit=9.966s peak_footprint=1.21GiB peak_RSS=1.58GiB swaps=0 gram=reuse output=15199908B
+2026-12-09T14:44:19 START BayesR dense seed=64001 free_memory=86% disk=133.9GiB
+2026-12-09T14:44:50 DONE BayesR dense seed=64001 fit=4.379s peak_footprint=11.26GiB peak_RSS=11.54GiB swaps=0 gram=unused output=4051311B
+2026-12-09T14:44:50 START BayesR dense seed=64002 free_memory=86% disk=133.9GiB
+2026-12-09T14:45:20 DONE BayesR dense seed=64002 fit=4.382s peak_footprint=11.01GiB peak_RSS=11.29GiB swaps=0 gram=unused output=4035060B
+2026-12-09T14:45:20 START BayesR packed-cpu seed=64001 free_memory=86% disk=133.9GiB
+2026-12-09T14:46:12 DONE BayesR packed-cpu seed=64001 fit=30.423s peak_footprint=0.88GiB peak_RSS=1.14GiB swaps=0 gram=unused output=4051362B
+2026-12-09T14:46:12 START BayesR packed-cpu seed=64002 free_memory=86% disk=133.9GiB
+2026-12-09T14:47:04 DONE BayesR packed-cpu seed=64002 fit=30.403s peak_footprint=0.92GiB peak_RSS=1.14GiB swaps=0 gram=unused output=4035143B
+2026-12-09T14:47:04 START BayesR packed-metal seed=64001 free_memory=86% disk=133.9GiB
+2026-12-09T14:47:43 DONE BayesR packed-metal seed=64001 fit=4.818s peak_footprint=1.20GiB peak_RSS=1.57GiB swaps=0 gram=unused output=4058680B
+2026-12-09T14:47:43 START BayesR packed-metal seed=64002 free_memory=86% disk=133.9GiB
+2026-12-09T14:48:23 DONE BayesR packed-metal seed=64002 fit=4.850s peak_footprint=1.21GiB peak_RSS=1.58GiB swaps=0 gram=unused output=3933580B
+2026-12-09T14:48:23 START BayesR dense-fast seed=64001 free_memory=86% disk=133.9GiB
+2026-12-09T14:49:26 DONE BayesR dense-fast seed=64001 fit=37.490s peak_footprint=26.43GiB peak_RSS=26.71GiB swaps=0 gram=unused output=3974215B
+2026-12-09T14:49:26 START BayesR dense-fast seed=64002 free_memory=85% disk=133.9GiB
+2026-12-09T14:50:33 DONE BayesR dense-fast seed=64002 fit=38.083s peak_footprint=25.94GiB peak_RSS=26.22GiB swaps=0 gram=unused output=4195597B
+2026-12-09T14:50:33 START BayesR packed-cpu-fast seed=64001 free_memory=85% disk=133.9GiB
+2026-12-09T14:51:25 DONE BayesR packed-cpu-fast seed=64001 fit=31.234s peak_footprint=0.95GiB peak_RSS=1.23GiB swaps=0 gram=reuse output=3974152B
+2026-12-09T14:51:25 START BayesR packed-cpu-fast seed=64002 free_memory=85% disk=133.9GiB
+2026-12-09T14:52:17 DONE BayesR packed-cpu-fast seed=64002 fit=31.792s peak_footprint=0.94GiB peak_RSS=1.22GiB swaps=0 gram=reuse output=4128979B
+2026-12-09T14:52:17 START BayesR packed-metal-fast seed=64001 free_memory=85% disk=133.9GiB
+2026-12-09T14:53:21 DONE BayesR packed-metal-fast seed=64001 fit=29.521s peak_footprint=1.22GiB peak_RSS=1.59GiB swaps=0 gram=reuse output=3974129B
+2026-12-09T14:53:21 START BayesR packed-metal-fast seed=64002 free_memory=85% disk=133.9GiB
+2026-12-09T14:54:24 DONE BayesR packed-metal-fast seed=64002 fit=29.034s peak_footprint=1.21GiB peak_RSS=1.58GiB swaps=0 gram=reuse output=4128764B
+2026-12-09T14:54:24 REQUESTED FITS COMPLETE
