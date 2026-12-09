@@ -6,6 +6,8 @@
 # 4) priors
 # 6) starting values
 ################################################################################
+const PACKED_MARKER_METHODS = ("BayesA", "BayesB", "BayesC", "BayesR")
+
 function errors_args(mme)
     if mme.mmePos != 1
       error("Please build your model again using the function build_model().")
@@ -22,10 +24,11 @@ function errors_args(mme)
             end
 
             if Mi.method in ["RR-BLUP","BayesL","GBLUP","BayesA"]
-                if Mi.π != false
-                    printstyled(Mi.method," runs with π = false.\n",bold=false,color=:red)
-                    Mi.π = false
-                elseif Mi.estimatePi == true
+                if Mi.π != 0.0
+                    printstyled(Mi.method," runs with π = 0.\n",bold=false,color=:red)
+                end
+                Mi.π = 0.0
+                if Mi.estimatePi == true
                     printstyled(Mi.method," runs with estimatePi = false.\n",bold=false,color=:red)
                     Mi.estimatePi = false
                 end
@@ -43,11 +46,11 @@ function errors_args(mme)
                 end
             end
             if Mi.method == "BayesR"
-                Mi.storage_mode == :dense || error("BayesR v1 supports storage=:dense only.")
                 mme.MCMCinfo.RRM == false || error("BayesR v1 does not support random regression model (RRM).")
                 if mme.nModels > 1
                     Mi.annotations !== false || error("BayesR v1 supports multi-trait analysis only with annotations.")
                     mme.nModels == 2 || error("Annotated multi-trait BayesR currently supports exactly 2 traits.")
+                    Mi.storage_mode == :dense || error("Annotated multi-trait BayesR supports storage=:dense only.")
                     Mi.G.constraint == false || error("Annotated multi-trait BayesR v1 supports constraint=false only.")
                 end
                 if Mi.π != 0.0
@@ -84,8 +87,8 @@ function errors_args(mme)
                 end
             end
             if Mi.storage_mode == :stream
-                if Mi.method != "BayesC"
-                    error("storage=:stream MVP supports BayesC only.")
+                if !(Mi.method in PACKED_MARKER_METHODS)
+                    error("storage=:stream supports BayesA, BayesB, BayesC, and BayesR.")
                 end
                 if mme.nModels != 1
                     error("storage=:stream MVP supports single-trait analysis only.")

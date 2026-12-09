@@ -166,3 +166,58 @@ function cpu_fast_block_sweep!(w, ycorr, vare, var_effects, α, β, δ, xpRinvx,
     end
     return nothing
 end
+
+function packed_bayesr_sweep!(::Nothing, geno, ycorr, vare, iter, burnin)
+    return cpu_bayesr_marker_sweep!(geno.stream_backend, ycorr, geno.α[1], geno.δ[1],
+                                   geno.mpRinvm, bayesr_sweep_state(geno, vare))
+end
+
+function cpu_bayesr_marker_sweep!(backend::Packed2BitBackend, ycorr, α, δ, xpRinvx, state)
+    marker_buffer = Vector{eltype(ycorr)}(undef, backend.nObs)
+    for j in eachindex(α)
+        decode_marker!(marker_buffer, backend, j)
+        change = bayesr_draw_marker!(state, α, δ, j, dot(marker_buffer, ycorr), xpRinvx[j])
+        if δ[j] != 1 || !iszero(change)
+            BLAS.axpy!(change, marker_buffer, ycorr)
+        end
+    end
+    return nothing
+end
+
+function packed_bayesr_sweep!(w::CPUPackedFastBlockWorkspace, geno, ycorr, vare, iter, burnin)
+    return cpu_bayesr_fast_block_sweep!(w, ycorr, geno.α[1], geno.δ[1], geno.mpRinvm,
+                                       bayesr_sweep_state(geno, vare), iter, burnin)
+end
+
+function cpu_bayesr_fast_block_sweep!(w, ycorr, α, δ, xpRinvx, state, iter, burnin)
+    backend = w.backend
+    gram_offset = 0
+    seekstart(backend.io)
+
+    for (block, first_marker) in enumerate(w.block_starts)
+        count = marker_block_width(backend, w.block_starts, block)
+        tile = decode_cpu_fast_block!(w, first_marker, count)
+        projection = view(w.projection, 1:count)
+        delta = view(w.delta, 1:count)
+        mul!(projection, transpose(tile), ycorr)
+        copyto!(delta, 1, α, first_marker, count)
+
+        repeats = bayesr_block_nreps(iter, burnin, count)
+        @inbounds for _ in 1:repeats, k in 1:count
+            j = first_marker + k - 1
+            change = bayesr_draw_marker!(state, α, δ, j, projection[k], xpRinvx[j])
+            if !iszero(change)
+                column_start = gram_offset + (k - 1) * count + 1
+                column = view(w.grams, column_start:(column_start + count - 1))
+                BLAS.axpy!(change, column, projection)
+            end
+        end
+
+        @inbounds for k in 1:count
+            delta[k] -= α[first_marker + k - 1]
+        end
+        mul!(ycorr, tile, delta, 1f0, 1f0)
+        gram_offset += count^2
+    end
+    return nothing
+end

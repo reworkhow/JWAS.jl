@@ -41,7 +41,7 @@ This step reads the text file and writes a packed backend. It runs once, before 
 2. **Scan/process** genotypes and compute marker statistics.
 3. **Quality control**: replace missing with column means; drop fixed loci and markers below the MAF threshold.
 4. **Center** each marker column (optional).
-5. **Precompute** per-marker x′x (for unit-weight BayesC).
+5. **Precompute** per-marker x′x for unit-weight analyses.
 6. **Pack output**:
    - in low-memory mode: write temporary row-major spool, then transpose to marker-major
    - in dense mode: pack directly from in-memory matrix
@@ -70,15 +70,15 @@ Instead of loading a dense N×P matrix, this step:
    - `stream_backend` = handle to the packed file and metadata
    - `storage_mode` = `:stream`
 
-## 5. MCMC: Per Iteration, Per Marker
+## 5. Ordinary CPU sweeps
 
-For each MCMC iteration, BayesC updates markers one at a time.
+For each ordinary sweep, JWAS updates markers one at a time.
 
 **For each marker j:**
 
 1. **Decode** marker j into a temporary buffer:
    - Seek to the marker's byte offset in the packed file.
-   - Read one packed row.
+   - Read the packed bytes for that SNP.
    - Decode 2-bit codes → 0, 1, 2, or mean-imputed value.
    - Apply centering if the backend was built with `center=true`.
    - Write into a length-N buffer.
@@ -87,12 +87,13 @@ For each MCMC iteration, BayesC updates markers one at a time.
    - Use the same formulas as dense mode.
    - Use `dot(buffer, yCorr)` for x′y.
    - Use precomputed `xpRinvx[j]` for x′x.
-   - Sample δ, β, α.
+   - Sample the marker effect and its inclusion indicator or BayesR class.
    - Update `yCorr` with `yCorr += (old_α - new_α) * buffer`.
 
-3. **Discard** the buffer; it is reused for the next marker.
+3. **Reuse** the buffer for the next marker.
 
-So the working set is O(N) per marker (one buffer plus yCorr, α, β, δ), not O(N×P).
+The genotype workspace is one length-N buffer. JWAS also stores the residual
+vector and per-marker model state.
 
 ## 6. Initial yCorr
 
@@ -107,10 +108,10 @@ Code: `src/1.JWAS/src/MCMC/MCMC_BayesianAlphabet.jl`, lines 108–124 (inside `M
 - For each j with α[j] ≠ 0: decode marker j into a buffer, add `α[j] * buffer` into the output vector.
 - No dense X is ever formed.
 
-## 7. MVP Constraints
+## 7. Supported Scope
 
 - Single-trait analysis only
-- Method: BayesC only
+- Methods: BayesA, BayesB, BayesC, and BayesR
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal, with optional saved Gram matrices. See [Fast blocks with a reusable Gram cache](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - Unit residual weights only

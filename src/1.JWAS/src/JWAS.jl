@@ -170,7 +170,7 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesC. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
+  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, and BayesR. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
   * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
@@ -242,8 +242,8 @@ function runMCMC(mme::MME,df;
     if packed_compute === :metal || packed_fast_blocks
         packed_mode = packed_compute === :metal ? "packed_compute=:metal" : "Packed CPU fast blocks"
         (mme.M != 0 && length(mme.M) == 1 && only(mme.M).storage_mode === :stream &&
-         only(mme.M).method == "BayesC" && !only(mme.M).isGRM && mme.nModels == 1) ||
-            throw(ArgumentError("$packed_mode requires single-trait BayesC with one storage=:stream genotype term."))
+         only(mme.M).method in PACKED_MARKER_METHODS && !only(mme.M).isGRM && mme.nModels == 1) ||
+            throw(ArgumentError("$packed_mode requires single-trait BayesA, BayesB, BayesC, or BayesR with one storage=:stream genotype term."))
         (independent_blocks == false && RRM == false &&
          single_step_analysis == false && double_precision == false) ||
             throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
@@ -517,6 +517,10 @@ function runMCMC(mme::MME,df;
                                          has_nonunit_weights=has_nonunit_weights,
                                          block_starts=mme.MCMCinfo.fast_blocks,
                                          storage_mode=Mi.storage_mode)
+            # Dense GibbsMats uses block views only for BayesC. RRM builds no block arrays.
+            copies_dense_blocks = RRM == false && Mi.storage_mode === :dense &&
+                                  mme.MCMCinfo.fast_blocks != false && Mi.method != "BayesC"
+            copied_block_bytes = copies_dense_blocks ? est.bytes_X : Int128(0)
             retained_extra = shared_genotypes ?
                 max(Int128(genotype_storage_report(Mi).backing_matrix_bytes) - est.bytes_X, Int128(0)) : Int128(0)
             geno_name = (Mi.name == false ? "geno" : string(Mi.name))
@@ -537,6 +541,7 @@ function runMCMC(mme::MME,df;
                     "xpRinvx=$(format_bytes_human(est.bytes_xpRinvx))"
             end
 
+            copies_dense_blocks && (context_str *= ", XArray=$(format_bytes_human(copied_block_bytes))")
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
             packed_extra = if packed_fast_blocks || metal_extension !== nothing
                 bytes = if metal_extension === nothing
@@ -554,7 +559,7 @@ function runMCMC(mme::MME,df;
             check_marker_memory_guard!(;
                                        mode=guard_mode,
                                        ratio=memory_guard_ratio,
-                                       estimated_bytes=est.bytes_total + retained_extra + packed_extra,
+                                       estimated_bytes=est.bytes_total + copied_block_bytes + retained_extra + packed_extra,
                                        total_memory_bytes=total_memory_bytes,
                                        context_string=context_str)
         end

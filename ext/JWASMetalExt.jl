@@ -107,7 +107,7 @@ function stage_tile!(w, first_marker, count)
 end
 
 function metal_buffers(backend, width)
-    Metal.functional() || error("Packed Metal BayesC needs a functional Metal device.")
+    Metal.functional() || error("Packed Metal sampling needs a functional Metal device.")
     rows = backend.nObs
     Int128(rows) * width < typemax(UInt32) ||
         throw(ArgumentError("Packed Metal tile is too large. Reduce packed_block_size."))
@@ -224,16 +224,41 @@ function project_tile!(w, first_marker, count)
     return nothing
 end
 
-function JWAS.packed_bayesc_sweep!(w::MetalPackedWorkspace, geno, ycorr, vare, var_effects)
-    backend = w.backend
-    width = size(w.gpu.tile, 2)
-    α, β, δ = geno.α[1], geno.β[1], geno.δ[1]
-    pi = JWAS.bayesabc_pi_vector(geno.π, backend.nMarkers)
+function bayesabc_projection_draw(α, β, δ, xpRinvx, π, vare, var_effects)
+    pi = JWAS.bayesabc_pi_vector(π, length(α))
     log_pi = log.(pi)
     log_inclusion = log.(1 .- pi)
     inv_residual_variance = 1 / vare
     inv_marker_variances = 1 ./ var_effects
     log_marker_variances = log.(var_effects)
+    return (j, projection) -> JWAS.bayesabc_draw_marker!(
+        α, β, δ, j, projection, xpRinvx[j], inv_residual_variance,
+        inv_marker_variances[j], log_marker_variances[j], var_effects[j], log_pi[j], log_inclusion[j])
+end
+
+function bayesr_projection_draw(α, δ, xpRinvx, state)
+    return (j, projection) -> JWAS.bayesr_draw_marker!(state, α, δ, j, projection, xpRinvx[j])
+end
+
+function JWAS.packed_bayesc_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFastBlockWorkspace},
+                                  geno, ycorr, vare, var_effects)
+    α = geno.α[1]
+    draw! = bayesabc_projection_draw(α, geno.β[1], geno.δ[1], geno.mpRinvm, geno.π, vare, var_effects)
+    return metal_packed_sweep!(w, ycorr, α, draw!, identity)
+end
+
+function JWAS.packed_bayesr_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFastBlockWorkspace},
+                                  geno, ycorr, vare, iter, burnin)
+    α = geno.α[1]
+    state = JWAS.bayesr_sweep_state(geno, vare)
+    draw! = bayesr_projection_draw(α, geno.δ[1], geno.mpRinvm, state)
+    repetitions = count -> JWAS.bayesr_block_nreps(iter, burnin, count)
+    return metal_packed_sweep!(w, ycorr, α, draw!, repetitions)
+end
+
+function metal_packed_sweep!(w::MetalPackedWorkspace, ycorr, α, draw!::Draw, repetitions) where {Draw}
+    backend = w.backend
+    width = size(w.gpu.tile, 2)
 
     GC.@preserve w begin
         copyto!(w.host.residual, ycorr)
@@ -247,9 +272,7 @@ function JWAS.packed_bayesc_sweep!(w::MetalPackedWorkspace, geno, ycorr, vare, v
             offset = 0
             for k in 1:count
                 j = first_marker + k - 1
-                change = JWAS.bayesabc_draw_marker!(α, β, δ, j, w.host.projection[k],
-                    geno.mpRinvm[j], inv_residual_variance, inv_marker_variances[j],
-                    log_marker_variances[j], var_effects[j], log_pi[j], log_inclusion[j])
+                change = draw!(j, w.host.projection[k])
                 w.host.delta[k] = change
                 if !iszero(change)
                     changed = true
@@ -272,19 +295,9 @@ function JWAS.packed_bayesc_sweep!(w::MetalPackedWorkspace, geno, ycorr, vare, v
     return nothing
 end
 
-function JWAS.packed_bayesc_sweep!(w::MetalPackedFastBlockWorkspace, geno, ycorr, vare, var_effects)
-    return fast_block_sweep!(w, ycorr, vare, var_effects, geno.α[1], geno.β[1],
-                             geno.δ[1], geno.mpRinvm, geno.π)
-end
-
-function fast_block_sweep!(w, ycorr, vare, var_effects, α, β, δ, xpRinvx, π)
+function metal_packed_sweep!(w::MetalPackedFastBlockWorkspace, ycorr, α,
+                             draw!::Draw, repetitions::Repetitions) where {Draw,Repetitions}
     backend = w.backend
-    pi = JWAS.bayesabc_pi_vector(π, backend.nMarkers)
-    log_pi = log.(pi)
-    log_inclusion = log.(1 .- pi)
-    inv_residual_variance = 1 / vare
-    inv_marker_variances = 1 ./ var_effects
-    log_marker_variances = log.(var_effects)
     gram_offset = 0
 
     GC.@preserve w begin
@@ -298,12 +311,10 @@ function fast_block_sweep!(w, ycorr, vare, var_effects, α, β, δ, xpRinvx, π)
             fill!(w.host.delta, 0f0)
             copyto!(w.host.delta, 1, α, first_marker, count)
 
-            # Dense fast blocks revisit all markers in a block once per inner pass.
-            for _ in 1:count, k in 1:count
+            # Use the matching dense method's number of ordered inner passes.
+            for _ in 1:repetitions(count), k in 1:count
                 j = first_marker + k - 1
-                change = JWAS.bayesabc_draw_marker!(α, β, δ, j, projection[k],
-                    xpRinvx[j], inv_residual_variance, inv_marker_variances[j],
-                    log_marker_variances[j], var_effects[j], log_pi[j], log_inclusion[j])
+                change = draw!(j, projection[k])
                 if !iszero(change)
                     column_start = gram_offset + (k-1) * count + 1
                     column = view(w.grams, column_start:(column_start+count-1))

@@ -150,6 +150,39 @@ end
                 @test ids_from_file == original_genotype_ids
             end
 
+            @testset "dense fast-block guard includes copied genotype blocks" begin
+                X = Float32[mod(i + j * div(i - 1, 3), 3) for i in 1:12, j in 1:7]
+                pheno = DataFrame(ID=string.(1:size(X, 1)), y=Float32.(1:size(X, 1)))
+                starts = [1, 4, 7]
+                est = JWAS.estimate_marker_memory(size(X)...;
+                    element_bytes=sizeof(eltype(X)), block_starts=starts)
+                ratio = (est.bytes_total + est.bytes_X ÷ 2) / Sys.total_memory()
+
+                function guard_fit(method, blocks, folder)
+                    global geno = get_genotypes(X, 1.0; method, quality_control=false, center=false)
+                    model = build_model("y = intercept + geno", 1.0)
+                    return runMCMC(model, copy(pheno); chain_length=6, burnin=1,
+                        output_samples_frequency=5, fast_blocks=blocks, output_folder=folder,
+                        outputEBV=false, output_heritability=false, seed=123,
+                        memory_guard=:error, memory_guard_ratio=ratio)
+                end
+
+                for method in ("BayesB", "BayesR")
+                    err = try
+                        guard_fit(method, starts, "guardrail_copied_blocks_$method")
+                        nothing
+                    catch error
+                        error
+                    end
+                    @test err isa ErrorException
+                    message = err isa ErrorException ? sprint(showerror, err) : ""
+                    @test occursin("XArray=$(JWAS.format_bytes_human(est.bytes_X))", message)
+                    @test occursin("estimated: $(JWAS.format_bytes_human(est.bytes_total + est.bytes_X))", message)
+                end
+                @test haskey(guard_fit("BayesC", starts, "guardrail_view_blocks"), "marker effects geno")
+                @test haskey(guard_fit("BayesB", false, "guardrail_no_blocks"), "marker effects geno")
+            end
+
             @test isfile(joinpath("guardrail_off_mode", "IDs_for_individuals_with_genotypes.txt"))
             @test isfile(joinpath("guardrail_off_mode", "IDs_for_individuals_with_phenotypes.txt"))
             @test !isfile("IDs_for_individuals_with_genotypes.txt")

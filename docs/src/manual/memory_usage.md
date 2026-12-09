@@ -39,16 +39,18 @@ Interpretation: non-block memory is dominated by one copy of `X` (unit weights) 
 
 Block mode keeps all non-block structures and adds:
 
-- `XArray`: block views of `X` (metadata only)
+- `XArray`: BayesC uses views of `X`. BayesA, BayesB, and BayesR store copied blocks containing another `N x P` values.
 - `XpRinvX`: per-block Gram matrices; total elements `sum_i s_i^2` (approximately `P*b` for near-uniform blocks)
 - a temporary block RHS workspace of length up to block size (reused, not `N*P` scale)
 
-Approximate totals:
+Approximate BayesC totals:
 
 - Unit weights:  
 `Mem_block_unit ~= t * (N*P + sum_i s_i^2 + P) + O(P*t)`
 - Non-unit weights:  
 `Mem_block_nonunit ~= t * (2*N*P + sum_i s_i^2 + P) + O(P*t)`
+
+For BayesA, BayesB, and BayesR, add `t * N*P` to either total for the copied blocks.
 
 ## Worked Example (`N=500,000`, `P=2,000,000`)
 
@@ -92,7 +94,7 @@ Component sizes:
 | `xpRinvx`                            | `P`                       | `8.0 MB` (`7.63 MiB`)  | `16.0 MB` (`15.26 MiB`)  |
 
 
-Approximate totals (dominated by `N*P` terms):
+Approximate BayesC totals (dominated by `N*P` terms):
 
 
 | Mode                        | Float32    | Float64     |
@@ -102,11 +104,13 @@ Approximate totals (dominated by `N*P` terms):
 | Block, unit weights         | `~4.01 TB` | `~8.01 TB`  |
 | Block, non-unit weights     | `~8.01 TB` | `~16.01 TB` |
 
+For BayesA, BayesB, and BayesR, add `4.00 TB` in Float32 or `8.00 TB` in Float64 to the block totals.
+
 
 ## Practical Takeaways
 
 1. At very large `N` and `P`, dense in-memory genotype matrices dominate memory in both non-block and block modes.
 2. Non-block mode is memory-cheapest when weights are unit (`xRinvArray` aliases `xArray`).
-3. Current block mode does not persist `XRinvArray`; extra memory is mainly `XpRinvX` (plus small reusable block workspaces).
+3. Block mode adds Gram matrices and small reusable workspaces. BayesA, BayesB, and BayesR also hold a dense copy of the genotype matrix across their blocks.
 4. For datasets like `N=500k, P=2M`, dense storage is multi-terabyte and typically requires a different data representation strategy.
 

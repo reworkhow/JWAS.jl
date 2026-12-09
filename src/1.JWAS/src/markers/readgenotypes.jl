@@ -246,9 +246,6 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         if !(typeof(file) <: AbstractString)
             error("storage=:stream requires a file path or prefix produced by prepare_streaming_genotypes.")
         end
-        if method == "BayesR" && annotations !== false
-            error("Annotated BayesR v1 supports storage=:dense only.")
-        end
         if method == "GBLUP"
             error("storage=:stream MVP does not support GBLUP.")
         end

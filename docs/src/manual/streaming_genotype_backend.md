@@ -1,7 +1,7 @@
-# Streaming Genotype Backend (BayesC MVP)
+# Streaming Genotype Backend
 
-This page documents the new opt-in streaming genotype backend for large-data
-original BayesC in JWAS.
+The opt-in streaming backend runs single-trait Bayesian marker models on large
+packed genotype files in JWAS.
 
 ## Status and Design
 
@@ -10,19 +10,22 @@ original BayesC in JWAS.
   - Existing dense workflows are unchanged.
 - Streaming loading is additive and opt-in.
   - `get_genotypes(...; storage=:stream)`
-  - Current status: experimental MVP for original BayesC.
+  - The optional Metal backend is experimental.
 
-## Supported Scope (MVP)
+## Supported Scope
 
 - Single-trait analysis only
-- Method: `BayesC` only
+- Methods: `BayesA`, `BayesB`, `BayesC`, and `BayesR`
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal
 - Unit residual weights only
 - `double_precision=false` only
 - Complete genomic data only (no single-step)
 - Exact genotype/phenotype ID match and order required
-- `outputEBV` and `output_heritability` are disabled in MVP streaming mode
+- `outputEBV` and `output_heritability` are disabled in streaming mode
+
+In BayesA and BayesB, each saved draw writes a variance value for every SNP.
+`output_marker_effect_samples=false` suppresses the marker-effect trace.
 
 ## Public API
 
@@ -55,7 +58,7 @@ Output artifacts with the chosen `prefix`:
 - `prefix.obsid.txt`: individual IDs
 - `prefix.markerid.txt`: marker IDs (after QC)
 - `prefix.mean.f32`: per-marker means
-- `prefix.xpRinvx.f32`: per-marker `x'x` for unit-weight BayesC path
+- `prefix.xpRinvx.f32`: per-marker `x'x` for unit-weight analyses
 - `prefix.afreq.f32`: per-marker allele frequencies
 
 Conversion notes:
@@ -141,11 +144,11 @@ out = runMCMC(model, phenotypes;
               memory_guard=:off)
 ```
 
-## Metal compute for packed BayesC
+## Metal compute for packed genotypes
 
 With Metal.jl 1.13 installed on an Apple silicon Mac, load `Metal` to make the
 optional packed GPU backend available. Use a model with `storage=:stream` and
-the single-trait BayesC settings described above.
+the single-trait settings described above.
 
 ```julia
 using JWAS, Metal
@@ -170,7 +173,7 @@ full sweep for your workload.
 
 ## Fast blocks with a reusable Gram cache
 
-Use a fresh packed BayesC model for each fit and set `fast_blocks=true` to use
+Use a fresh packed model for each fit and set `fast_blocks=true` to use
 the dense fast-block schedule. A numeric width or explicit vector of block
 starts works as it does for dense genotypes.
 
@@ -198,12 +201,14 @@ numeric width, JWAS divides `chain_length` by the width and rounds down to
 get the number of outer passes. With explicit block starts, `chain_length`
 gives the number of outer passes directly. Burn-in and sample frequency
 count outer passes. Set the sample frequency to at most the number of
-passes after burn-in to save a posterior draw.
+passes after burn-in to save a posterior draw. BayesR makes one within-block
+sweep per outer pass during burn-in, then repeats each block according to its
+width. BayesA, BayesB, and BayesC repeat according to block width throughout.
 
 `packed_gram_cache` saves the Float32 cross-products on the first fit and
 loads them on later fits with the same packed file, centering data, and block
-boundaries. CPU and Metal can share the same file across fits, seeds, and
-phenotypes with aligned IDs. Independent Float32 calculations can differ
+boundaries. CPU and Metal can share the same file across methods, fits, seeds,
+and phenotypes with aligned IDs. Independent Float32 calculations can differ
 through rounding. An incompatible or damaged cache raises an error and remains
 available on disk. The default `nothing` builds the cache in memory for the
 fit. At one million SNPs and 1,000-SNP blocks, the cache occupies about 4 GB

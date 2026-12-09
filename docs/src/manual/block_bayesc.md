@@ -46,14 +46,15 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
 - `fast_blocks=true` chooses `block_size = floor(sqrt(nObs))`; numeric `fast_blocks=<block_size>` uses the requested fixed size. In the current implementation, a numeric block size should be less than `nMarkers` because chain-length scaling indexes the second block start.
 - An explicit `fast_blocks=[...]` vector contains ordered marker start positions, not block lengths. The positions must be sorted, unique, start at `1`, and stay within `1:nMarkers`. In the current marker order, each position starts a contiguous block, so the vector can define unequal block sizes. Explicit starts use full-sweep semantics: one outer MCMC iteration sweeps every supplied block, and JWAS does not rescale `chain_length`.
 - `independent_blocks=false` is the default exact sequential schedule: JWAS refreshes the global corrected phenotype / residual after each block. `independent_blocks=true` instead freezes the sweep-level residual, updates blocks with Julia threads, and merges their deltas after a barrier; this parallel schedule is approximate unless off-block weighted genotype crossproducts (`X_b' W X_c` for `b != c`) are zero.
-- `fast_blocks` is currently dense-storage only; `storage=:stream` rejects `fast_blocks != false`.
+- Single-trait BayesA, BayesB, BayesC, and BayesR support sequential fast blocks
+  with `storage=:stream` on CPU or Metal. See the [Streaming Genotype Backend](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - On servers, set `OPENBLAS_NUM_THREADS=1` when using Julia threads (for example, with `independent_blocks=true`) to avoid nested BLAS oversubscription.
 
 ### Supported Sampler Paths
 
-- In single-trait BayesA/B/C, JWAS calls `BayesABC_block!`.
-- In single-trait BayesR, JWAS calls `BayesR_block!`.
-- Dense annotated single-trait BayesC and BayesR use the same block machinery with marker-specific annotation priors.
+- In single-trait dense BayesA/B/C, JWAS calls `BayesABC_block!`.
+- In single-trait dense BayesR, JWAS calls `BayesR_block!`.
+- Single-trait annotated BayesC and BayesR use the corresponding dense or packed machinery with marker-specific priors.
 - In multi-trait BayesA/B/C with unconstrained marker covariance (`Mi.G.constraint == false`), JWAS calls `MTBayesABC_block!` and honors `multi_trait_sampler=:I`, `:II`, or `:auto`.
 - Dense annotated 2-trait BayesC uses the same multi-trait block sampler choices.
 - If `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).

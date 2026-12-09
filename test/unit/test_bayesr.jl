@@ -138,37 +138,7 @@ end
         isdir(outdir) && rm(outdir, recursive=true)
     end
 
-    @testset "BayesR still rejects stream, multi-trait, and RRM" begin
-        @testset "stream is rejected" begin
-            mktempdir() do tmpdir
-                cd(tmpdir) do
-                    open("geno.csv", "w") do io
-                        println(io, "ID,m1,m2,m3")
-                        println(io, "a1,0,1,2")
-                        println(io, "a2,1,0,1")
-                        println(io, "a3,2,1,0")
-                        println(io, "a4,0,2,1")
-                    end
-                    prefix = JWAS.prepare_streaming_genotypes("geno.csv";
-                                                              separator=',',
-                                                              header=true,
-                                                              quality_control=false,
-                                                              center=true)
-                    local stream_pheno = DataFrame(ID=["a1", "a2", "a3", "a4"],
-                                                   y1=Float32[1.0, -0.2, 0.5, -0.8])
-                    global geno = get_genotypes(prefix, 1.0;
-                                                method="BayesR",
-                                                storage=:stream,
-                                                Pi=Float64[0.95, 0.03, 0.015, 0.005],
-                                                estimatePi=true)
-                    model = build_model("y1 = intercept + geno", 1.0)
-                    err = bayesr_run_error(model, stream_pheno; memory_guard=:off)
-                    @test err isa ErrorException
-                    @test occursin("storage=:dense", sprint(showerror, err))
-                end
-            end
-        end
-
+    @testset "BayesR rejects unannotated multi-trait and RRM" begin
         @testset "unannotated multi-trait is rejected" begin
             phenotypes_mt = DataFrame(ID=copy(phenotypes.ID),
                                       y1=copy(phenotypes.y1),

@@ -111,7 +111,7 @@ function BayesABC_streaming!(genotypes,ycorr,vare,locus_effect_variances)
                         locus_effect_variances,genotypes.π)
 end
 
-# Optional compute extensions provide their own packed BayesC workspaces.
+# Optional compute extensions provide their own packed ABC workspaces.
 function packed_bayesc_sweep! end
 
 function BayesABC_streaming!(backend,xpRinvx,

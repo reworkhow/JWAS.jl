@@ -259,6 +259,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                     if is_multi_trait
                         fast_blocks == false || error("Annotated multi-trait BayesR v1 supports fast_blocks=false only.")
                         MTBayesR!(Mi, wArray, mme.R.val)
+                    elseif Mi.storage_mode === :stream
+                        packed_bayesr_sweep!(packed_workspace, Mi, ycorr, mme.R.val, iter, burnin)
                     elseif fast_blocks == false
                         BayesR!(Mi, ycorr, mme.R.val)
                     else

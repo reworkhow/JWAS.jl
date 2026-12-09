@@ -253,8 +253,9 @@ prefix = prepare_streaming_genotypes(\"genotypes.txt\",separator=',',header=true
 genotypes = get_genotypes(prefix,G,method=\"BayesC\",storage=:stream) #G is optional
 ```
 
-Streaming mode is currently an MVP path (single-trait BayesC, `fast_blocks=false`,
-unit residual weights, `double_precision=false`, exact genotype/phenotype ID order).
+Streaming mode supports single-trait BayesA, BayesB, BayesC, and BayesR with
+ordinary sweeps or sequential fast blocks. Use unit residual weights,
+`double_precision=false`, and matching genotype and phenotype IDs in the same order.
 
 
 ## Step 3: Build Model Equations
@@ -316,7 +317,7 @@ Set `output_marker_effect_samples=false` in `runMCMC` to skip the large marker-e
 
 For large marker panels, `runMCMC(...; fast_blocks=...)` enables the generalized BayesR3 strategy for supported model paths. `fast_blocks` can be `true`, a numeric block size, or explicit block starts such as `[1, 501, 975]`. The default block mode is the exact sequential sweep. Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism. See [BayesR3 Block Strategy](block_bayesc.md) for algorithm details and speed/memory tradeoffs.
 For standard original BayesC (`fast_blocks=false`) at very large `N` and `P`, see [Handling Large Genotype Data Without Loading the Full Matrix into Memory](large_genotype_data_streaming.md) for memory/speed tradeoffs across storage approaches.
-For feature-level details of the opt-in streaming backend (`storage=:stream`), including API and benchmarks, see [Streaming Genotype Backend (BayesC MVP)](streaming_genotype_backend.md).
+For API details and benchmarks, see the [Streaming Genotype Backend](streaming_genotype_backend.md).
 For complete SEM usage, reference behavior, and implementation notes, see [SEM: Beginner to Advanced](sem.md).
 
 ---
