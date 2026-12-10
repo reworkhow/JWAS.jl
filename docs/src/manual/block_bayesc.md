@@ -2,7 +2,9 @@
 
 JWAS adopts and generalizes the BayesR3 computational strategy for block marker sampling. On this page, that strategy means three operations: constructing a block right-hand side (RHS), performing repeated conditional marker updates through the block Gram matrix, and reconciling the global corrected phenotype / residual when leaving the block.
 
-This terminology describes the shared computational strategy; JWAS does not claim to reproduce every statistical-model or scheduling detail of the original BayesR3 software. JWAS uses the strategy in the supported single-trait BayesA/B/C and BayesR paths, annotated variants, and multi-trait paths listed below.
+This terminology describes a shared computational strategy. JWAS uses it for
+single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, as well as the
+annotated and multi-trait paths listed below.
 
 The default execution schedule remains an exact sequential block sweep. The explicit `independent_blocks=true` option instead selects an approximate parallel schedule.
 For detailed non-block vs block memory accounting, see [Memory Usage](memory_usage.md).
@@ -11,7 +13,7 @@ For detailed non-block vs block memory accounting, see [Memory Usage](memory_usa
 
 ## Four Independent Choices
 
-- **Statistical model:** BayesA/B/C, BayesR, or an annotated or multi-trait variant determines the prior and conditional marker-sampling logic.
+- **Statistical model:** The chosen method determines the prior and conditional marker-sampling logic.
 - **Block partition:** `fast_blocks` determines which markers are grouped for the block linear algebra. JWAS can choose a size, use a requested fixed size, or use explicit contiguous blocks.
 - **Repeat policy:** the sampler determines how many conditional marker-update passes are performed while a block RHS and Gram matrix are active.
 - **Execution schedule:** `independent_blocks=false` updates blocks sequentially and reconciles the global residual after each block; `independent_blocks=true` updates blocks from a frozen sweep-level residual and merges their changes after a barrier.
@@ -46,14 +48,18 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
 - `fast_blocks=true` chooses `block_size = floor(sqrt(nObs))`; numeric `fast_blocks=<block_size>` uses the requested fixed size. In the current implementation, a numeric block size should be less than `nMarkers` because chain-length scaling indexes the second block start.
 - An explicit `fast_blocks=[...]` vector contains ordered marker start positions, not block lengths. The positions must be sorted, unique, start at `1`, and stay within `1:nMarkers`. In the current marker order, each position starts a contiguous block, so the vector can define unequal block sizes. Explicit starts use full-sweep semantics: one outer MCMC iteration sweeps every supplied block, and JWAS does not rescale `chain_length`.
 - `independent_blocks=false` is the default exact sequential schedule: JWAS refreshes the global corrected phenotype / residual after each block. `independent_blocks=true` instead freezes the sweep-level residual, updates blocks with Julia threads, and merges their deltas after a barrier; this parallel schedule is approximate unless off-block weighted genotype crossproducts (`X_b' W X_c` for `b != c`) are zero.
-- `fast_blocks` is currently dense-storage only; `storage=:stream` rejects `fast_blocks != false`.
+- Single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP support sequential fast blocks
+  with `storage=:stream` on CPU or Metal. See the [Streaming Genotype Backend](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - On servers, set `OPENBLAS_NUM_THREADS=1` when using Julia threads (for example, with `independent_blocks=true`) to avoid nested BLAS oversubscription.
 
 ### Supported Sampler Paths
 
-- In single-trait BayesA/B/C, JWAS calls `BayesABC_block!`.
-- In single-trait BayesR, JWAS calls `BayesR_block!`.
-- Dense annotated single-trait BayesC and BayesR use the same block machinery with marker-specific annotation priors.
+- In single-trait dense BayesA/B/C, JWAS calls `BayesABC_block!`.
+- In single-trait dense BayesR, JWAS calls `BayesR_block!`.
+- Single-trait BayesL and RR-BLUP use the Gaussian conditional in dense and
+  packed blocks. BayesL updates its local shrinkage scales between outer passes.
+  Use `independent_blocks=false` for these two methods.
+- Single-trait annotated BayesC and BayesR use the corresponding dense or packed machinery with marker-specific priors.
 - In multi-trait BayesA/B/C with unconstrained marker covariance (`Mi.G.constraint == false`), JWAS calls `MTBayesABC_block!` and honors `multi_trait_sampler=:I`, `:II`, or `:auto`.
 - Dense annotated 2-trait BayesC uses the same multi-trait block sampler choices.
 - If `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
@@ -233,7 +239,7 @@ Under the original BayesR3 convention, most blocks have `s_i = b`, while the fin
 
 Current JWAS repeat policies depend on the marker sampler:
 
-- BayesC uses `r_i = s_i`.
+- BayesA, BayesB, BayesC, BayesL, and RR-BLUP use `r_i = s_i`.
 - BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward.
 
 With fixed-size partitioning, full blocks have `s_i = b`, while a final short block has a smaller repeat count under the JWAS BayesC policy and under the post-burn-in JWAS BayesR policy. Explicit unequal starts can likewise produce different repeat counts among blocks. These scheduling differences do not stop JWAS from using the generalized BayesR3 block strategy: the block RHS, Gram-matrix update, and block-exit residual reconciliation remain the shared computational pattern.

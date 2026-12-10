@@ -25,10 +25,10 @@ end
             phenotypes = DataFrame(ID=["a1", "a2", "a3", "a4"],
                                    y1=Float32[1.0, -0.2, 0.5, -0.8])
 
-            @testset "fast_blocks is rejected" begin
+            @testset "independent fast blocks are rejected" begin
                 global geno = get_genotypes(prefix, 1.0; method="BayesC", storage=:stream)
                 model = build_model("y1 = intercept + geno", 1.0)
-                @test_throws ErrorException runMCMC(model, phenotypes;
+                @test_throws ArgumentError runMCMC(model, phenotypes;
                                                     chain_length=20,
                                                     burnin=5,
                                                     output_samples_frequency=5,
@@ -37,6 +37,7 @@ end
                                                     output_heritability=false,
                                                     seed=11,
                                                     fast_blocks=true,
+                                                    independent_blocks=true,
                                                     memory_guard=:off)
             end
 

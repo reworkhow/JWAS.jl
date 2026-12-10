@@ -1,10 +1,9 @@
 # Annotated BayesR
 
-Annotated BayesR extends single-trait dense BayesR by letting marker annotations change the full four-class mixture prior for each marker.
+Annotated BayesR lets marker annotations change the full four-class mixture prior for each marker.
 It is the individual-level JWAS analogue of the `sbayesrc.R` summary-statistics sampler.
-Current support is single-trait `method="BayesR"` with dense storage, including
-dense fast-block runs and optional approximate independent-block runs. Annotated
-BayesR does not currently support `storage=:stream` or multi-trait BayesR.
+Single-trait `method="BayesR"` works with dense or packed storage. With packed
+storage, CPU and Metal both support ordinary sweeps and sequential fast blocks.
 
 ## Method Overview
 
@@ -331,6 +330,8 @@ given current marker classes delta_j:
   - single-trait dense `method="BayesR"`
   - single-trait dense `method="BayesR"` with `fast_blocks != false` and `independent_blocks=false`
   - single-trait dense `method="BayesR"` with `fast_blocks != false` and `independent_blocks=true`
+  - single-trait packed `method="BayesR"` with ordinary sweeps or sequential fast blocks
+  - dense two-trait annotated BayesR with `constraint=false` and `fast_blocks=false`
 - Pass annotations through `get_genotypes(...; annotations=...)`.
 - `annotations` must be a numeric matrix with one row per marker in the raw genotype input.
 - JWAS applies the same marker QC/filtering mask to `annotations` as it applies to genotypes.
@@ -339,17 +340,17 @@ given current marker classes delta_j:
 
 Current v1 exclusions:
 
-- `storage=:stream`
-- multi-trait BayesR, including annotated multi-trait BayesR
+- packed storage for multi-trait models
+- independent blocks for packed storage
 - random regression models (`RRM`)
 
-`fast_blocks` is supported for dense annotated BayesR. The block sampler uses
+`fast_blocks` is supported for single-trait annotated BayesR. The block sampler uses
 the same marker-specific priors, including the annotation-induced class
 probabilities `pi_j`, as the dense sampler, but it uses a sequential blocked
 Gibbs transition schedule rather than the dense marker-by-marker schedule.
 Explicit block starts such as `fast_blocks=[1, 501, 975]` are also supported.
 With the default `independent_blocks=false`, this is the exact sequential
-blocked schedule for the implemented annotated BayesR model. Set
+blocked schedule for the implemented annotated BayesR model. With dense storage, set
 `independent_blocks=true` only when you intentionally want the frozen-residual
 independent-block approximation for block-level thread parallelism. See the
 [BayesR3 Block Strategy](block_bayesc.md) for the shared block-sampler

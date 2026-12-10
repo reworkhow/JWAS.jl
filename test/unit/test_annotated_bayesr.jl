@@ -61,42 +61,6 @@ using Random
 
         mktempdir() do tmpdir
             cd(tmpdir) do
-                open("annotated_bayesr_stream.csv", "w") do io
-                    println(io, "ID,m1,m2,m3,m4,m5")
-                    println(io, "a1,0,1,2,1,0")
-                    println(io, "a2,1,0,1,2,1")
-                    println(io, "a3,2,1,0,1,2")
-                    println(io, "a4,0,2,1,0,1")
-                end
-                prefix = JWAS.prepare_streaming_genotypes(
-                    "annotated_bayesr_stream.csv";
-                    separator=',',
-                    header=true,
-                    quality_control=false,
-                    center=true,
-                )
-                err_stream = try
-                    global annotated_bayesr_stream = get_genotypes(
-                        prefix, 1.0;
-                        method="BayesR",
-                        storage=:stream,
-                        annotations=reshape(rand(Float64, 5, 2), 5, 2),
-                    )
-                    stream_pheno = DataFrame(
-                        ID=["a1", "a2", "a3", "a4"],
-                        y1=Float32[1.0, -0.2, 0.5, -0.8],
-                    )
-                    model_stream = build_model("y1 = intercept + annotated_bayesr_stream", 1.0)
-                    bayesr_annotation_run_error(model_stream, stream_pheno; memory_guard=:off)
-                catch exc
-                    exc
-                end
-                @test err_stream isa Exception
-            end
-        end
-
-        mktempdir() do tmpdir
-            cd(tmpdir) do
                 open("annotated_bayesr_mt_stream.csv", "w") do io
                     println(io, "ID,m1,m2,m3,m4,m5")
                     println(io, "a1,0,1,2,1,0")
@@ -111,19 +75,24 @@ using Random
                     quality_control=false,
                     center=true,
                 )
-                err_mt_stream = try
-                    get_genotypes(
-                        prefix,
-                        [1.0 0.2; 0.2 1.0];
-                        method="BayesR",
-                        storage=:stream,
-                        annotations=rand(Float64, 5, 2),
-                    )
-                    nothing
-                catch exc
-                    exc
+                priors = [1.0 0.2; 0.2 1.0]
+                global annotated_bayesr_mt_stream = get_genotypes(
+                    prefix, priors; method="BayesR", storage=:stream, annotations,
+                )
+                stream_pheno = DataFrame(
+                    ID=["a1", "a2", "a3", "a4"],
+                    y1=Float32[1.0, -0.2, 0.5, -0.8],
+                    y2=Float32[0.1, 0.2, -0.1, 0.3],
+                )
+                try
+                    model = build_model("y1 = intercept + annotated_bayesr_mt_stream\ny2 = intercept + annotated_bayesr_mt_stream",
+                                        priors)
+                    err = bayesr_annotation_run_error(model, stream_pheno; memory_guard=:off)
+                    @test err isa ErrorException
+                    @test occursin("storage=:dense", sprint(showerror, err))
+                finally
+                    JWAS.close_streaming_backend!(annotated_bayesr_mt_stream.stream_backend)
                 end
-                @test err_mt_stream isa Exception
             end
         end
 
@@ -539,7 +508,7 @@ using Random
                     phenotypes,
                     chain_length=30,
                     burnin=10,
-                    output_samples_frequency=10,
+                    output_samples_frequency=5,
                     printout_frequency=31,
                     seed=2026,
                     fast_blocks=true,

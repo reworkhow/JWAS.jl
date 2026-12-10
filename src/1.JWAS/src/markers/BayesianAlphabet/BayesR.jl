@@ -24,6 +24,57 @@ end
     return iter <= burnin ? 1 : Int(block_size)
 end
 
+function bayesr_sweep_state(vare, sigmaSq, priors, gamma, nmarkers)
+    nclasses = length(gamma)
+    bayesr_validate_priors(priors, nclasses, nmarkers)
+    sigmaSq > 0 || error("BayesR sigmaSq must be positive.")
+    return (; invVarRes=1 / vare, sigmaSq, priors, gamma,
+            log_probs=zeros(Float64, nclasses), probs=zeros(Float64, nclasses))
+end
+
+function bayesr_sweep_state(genotypes, vare)
+    genotypes.method == "BayesR" || throw(ArgumentError("The BayesR sweep requires method=\"BayesR\"."))
+    priors = genotypes.annotations === false ? genotypes.π : genotypes.annotations.snp_pi
+    return bayesr_sweep_state(vare, genotypes.G.val, priors, BAYESR_GAMMA, length(genotypes.α[1]))
+end
+
+@inline function bayesr_draw_marker!(state, α, δ, j, xRinvy, xpRinvx_j)
+    invVarRes, sigmaSq, gamma = state.invVarRes, state.sigmaSq, state.gamma
+    log_probs, probs = state.log_probs, state.probs
+    rhs = (xRinvy + xpRinvx_j * α[j]) * invVarRes
+    oldAlpha = α[j]
+    πj = bayesr_prior_row(state.priors, j)
+
+    log_probs[1] = log(πj[1])
+    for k in 2:length(gamma)
+        varEffect = gamma[k] * sigmaSq
+        invVarEffect = 1 / varEffect
+        lhs = xpRinvx_j * invVarRes + invVarEffect
+        invLhs = 1 / lhs
+        betaHat = invLhs * rhs
+        log_probs[k] = 0.5 * (log(invLhs) - log(varEffect) + betaHat * rhs) + log(πj[k])
+    end
+
+    log_norm = bayesr_logsumexp(log_probs)
+    for k in eachindex(probs)
+        probs[k] = exp(log_probs[k] - log_norm)
+    end
+
+    sampled_class = rand(Categorical(probs))
+    δ[j] = sampled_class
+    if sampled_class == 1
+        α[j] = zero(eltype(α))
+    else
+        varEffect = gamma[sampled_class] * sigmaSq
+        invVarEffect = 1 / varEffect
+        lhs = xpRinvx_j * invVarRes + invVarEffect
+        invLhs = 1 / lhs
+        betaHat = invLhs * rhs
+        α[j] = betaHat + randn() * sqrt(invLhs)
+    end
+    return oldAlpha - α[j]
+end
+
 function BayesR!(genotypes, ycorr, vare)
     priors = genotypes.annotations === false ? genotypes.π : genotypes.annotations.snp_pi
     BayesR!(genotypes.mArray, genotypes.mRinvArray, genotypes.mpRinvm,
@@ -46,52 +97,14 @@ function BayesR!(xArray, xRinvArray, xpRinvx,
                  yCorr,
                  α, δ,
                  vare, sigmaSq, π, gamma)
-    nclasses = length(gamma)
-    bayesr_validate_priors(π, nclasses, length(α))
-    sigmaSq > 0 || error("BayesR sigmaSq must be positive.")
-
-    log_probs = zeros(Float64, nclasses)
-    probs = zeros(Float64, nclasses)
-    invVarRes = 1 / vare
+    state = bayesr_sweep_state(vare, sigmaSq, π, gamma, length(α))
 
     for j in eachindex(α)
         x = xArray[j]
         xRinv = xRinvArray[j]
-        rhs = (dot(xRinv, yCorr) + xpRinvx[j] * α[j]) * invVarRes
-        oldAlpha = α[j]
-        πj = bayesr_prior_row(π, j)
-
-        log_probs[1] = log(πj[1])
-        for k in 2:nclasses
-            varEffect = gamma[k] * sigmaSq
-            invVarEffect = 1 / varEffect
-            lhs = xpRinvx[j] * invVarRes + invVarEffect
-            invLhs = 1 / lhs
-            betaHat = invLhs * rhs
-            log_probs[k] = 0.5 * (log(invLhs) - log(varEffect) + betaHat * rhs) + log(πj[k])
-        end
-
-        log_norm = bayesr_logsumexp(log_probs)
-        for k in 1:nclasses
-            probs[k] = exp(log_probs[k] - log_norm)
-        end
-
-        sampled_class = rand(Categorical(probs))
-        δ[j] = sampled_class
-
-        if sampled_class == 1
-            if oldAlpha != 0
-                BLAS.axpy!(oldAlpha, x, yCorr)
-            end
-            α[j] = zero(eltype(α))
-        else
-            varEffect = gamma[sampled_class] * sigmaSq
-            invVarEffect = 1 / varEffect
-            lhs = xpRinvx[j] * invVarRes + invVarEffect
-            invLhs = 1 / lhs
-            betaHat = invLhs * rhs
-            α[j] = betaHat + randn() * sqrt(invLhs)
-            BLAS.axpy!(oldAlpha - α[j], x, yCorr)
+        change = bayesr_draw_marker!(state, α, δ, j, dot(xRinv, yCorr), xpRinvx[j])
+        if δ[j] != 1 || !iszero(change)
+            BLAS.axpy!(change, x, yCorr)
         end
     end
 end
@@ -121,13 +134,7 @@ function BayesR_block!(XArray, xpRinvx,
                                          vare, sigmaSq, π, gamma, Rinv, iter, burnin)
     end
 
-    nclasses = length(gamma)
-    bayesr_validate_priors(π, nclasses, length(α))
-    sigmaSq > 0 || error("BayesR sigmaSq must be positive.")
-
-    log_probs = zeros(Float64, nclasses)
-    probs = zeros(Float64, nclasses)
-    invVarRes = 1 / vare
+    state = bayesr_sweep_state(vare, sigmaSq, π, gamma, length(α))
     nblocks = length(XpRinvX)
     start_pos = 0
     max_block_size = maximum(size(XpRinvX[i], 1) for i in 1:nblocks)
@@ -146,40 +153,8 @@ function BayesR_block!(XArray, xpRinvx,
         for reps in 1:nreps
             for j in 1:block_size
                 locus_j = start_pos + j
-                rhs = (XpRinvycorr[j] + xpRinvx[locus_j] * α[locus_j]) * invVarRes
-                oldAlpha = α[locus_j]
-                πj = bayesr_prior_row(π, locus_j)
-
-                log_probs[1] = log(πj[1])
-                for k in 2:nclasses
-                    varEffect = gamma[k] * sigmaSq
-                    invVarEffect = 1 / varEffect
-                    lhs = xpRinvx[locus_j] * invVarRes + invVarEffect
-                    invLhs = 1 / lhs
-                    betaHat = invLhs * rhs
-                    log_probs[k] = 0.5 * (log(invLhs) - log(varEffect) + betaHat * rhs) + log(πj[k])
-                end
-
-                log_norm = bayesr_logsumexp(log_probs)
-                for k in 1:nclasses
-                    probs[k] = exp(log_probs[k] - log_norm)
-                end
-
-                sampled_class = rand(Categorical(probs))
-                δ[locus_j] = sampled_class
-
-                if sampled_class == 1
-                    α[locus_j] = zero(eltype(α))
-                else
-                    varEffect = gamma[sampled_class] * sigmaSq
-                    invVarEffect = 1 / varEffect
-                    lhs = xpRinvx[locus_j] * invVarRes + invVarEffect
-                    invLhs = 1 / lhs
-                    betaHat = invLhs * rhs
-                    α[locus_j] = betaHat + randn() * sqrt(invLhs)
-                end
-
-                BLAS.axpy!(oldAlpha - α[locus_j], view(XpRinvX[i], :, j), XpRinvycorr)
+                change = bayesr_draw_marker!(state, α, δ, locus_j, XpRinvycorr[j], xpRinvx[locus_j])
+                BLAS.axpy!(change, view(XpRinvX[i], :, j), XpRinvycorr)
             end
         end
 

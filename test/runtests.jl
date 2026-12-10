@@ -89,6 +89,11 @@ println()
             include(joinpath(@__DIR__, "unit", "test_streaming_constraints.jl"))
         end
 
+        include(joinpath(@__DIR__, "unit", "test_packed_bayesc_metal.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_cpu_fast_blocks.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_metal_fast_blocks.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_bayesian_alphabets.jl"))
+
         @testset "Streaming Prepare (Low Memory)" begin
             include(joinpath(@__DIR__, "unit", "test_streaming_prepare_lowmem.jl"))
         end
