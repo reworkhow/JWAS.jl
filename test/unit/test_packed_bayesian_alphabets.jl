@@ -7,7 +7,7 @@ if get(ENV, "RUN_METAL_TESTS", "false") == "true"
     using Metal
 end
 
-@testset "Packed BayesA, BayesB, and BayesR" begin
+@testset "Packed Bayesian marker samplers" begin
     use_metal = get(ENV, "RUN_METAL_TESTS", "false") == "true"
     mktempdir() do tmpdir
         rng = MersenneTwister(20261209)
@@ -35,30 +35,41 @@ end
         starting = zeros(Float32, p)
         starting[[1, 5, p]] = Float32[0.10, -0.05, 0.08]
 
-        function fit(method, storage, compute, fast_blocks, annotations, seed)
+        always_included(method) = method in ("BayesA", "BayesL", "RR-BLUP")
+
+        function fit(method, storage, compute, fast_blocks, annotations, seed;
+                     data=phenotypes, double_precision=false, kwargs...)
             source = storage === :stream ? prefix : genotype_file
             Pi = method == "BayesR" ? [0.50, 0.22, 0.18, 0.10] : 0.6
             global alphabet_test_geno = get_genotypes(
                 source, 0.07; method, storage, Pi, estimatePi=true, annotations,
-                G_is_marker_variance=true, estimate_variance=true, center=true,
+                G_is_marker_variance=true, estimate_variance=true, center=true, double_precision,
                 quality_control=(storage === :dense), MAF=0.0, starting_value=copy(starting))
             try
                 model = build_model("y = intercept + alphabet_test_geno", 1.0)
                 folder = tempname(tmpdir)
                 output = runMCMC(
-                    model, copy(phenotypes); chain_length=24, burnin=4, seed, fast_blocks,
+                    model, copy(data); chain_length=24, burnin=4, seed, fast_blocks, double_precision,
                     packed_compute=compute, packed_block_size=3, output_samples_frequency=2,
                     packed_gram_cache=(storage === :stream && fast_blocks !== false ? cache : nothing),
                     output_folder=folder, outputEBV=false, output_heritability=false,
-                    output_marker_effect_samples=false, printout_model_info=false)
+                    output_marker_effect_samples=false, printout_model_info=false, kwargs...)
                 @test countlines(joinpath(folder, "MCMC_samples_residual_variance.txt")) == 11
                 @test countlines(joinpath(folder, "MCMC_samples_marker_effects_variances_alphabet_test_geno.txt")) == 10
                 if storage === :stream
                     @test size(only(model.M).genotypes) == (n, 0)
                 end
-                if method == "BayesA"
+                if always_included(method)
                     @test all(iszero, only(model.M).π)
                     @test only(model.M).estimatePi == false
+                    @test all(isone, output["marker effects alphabet_test_geno"].Model_Frequency)
+                end
+                if method in ("BayesL", "RR-BLUP") && storage === :dense && fast_blocks !== false
+                    term = only(model.M)
+                    @test all(block -> parent(block) === term.genotypes, term.MArray)
+                end
+                if method == "BayesL"
+                    @test all(scale -> isfinite(scale) && scale > 0, only(model.M).gammaArray)
                 end
                 return output
             finally
@@ -108,7 +119,7 @@ end
 
             rvar = "residual variance"
             @test reference[rvar].Estimate ≈ result[rvar].Estimate atol=5e-5
-            if method != "BayesA"
+            if !always_included(method)
                 pi_key = "pi_alphabet_test_geno"
                 @test reference[pi_key].π == result[pi_key].π
                 @test reference[pi_key].Estimate ≈ result[pi_key].Estimate atol=5e-5
@@ -129,6 +140,8 @@ end
             ("BayesB", "BayesB", false),
             ("BayesR", "BayesR", false),
             ("Annotated BayesR", "BayesR", randn(rng, p, 2)),
+            ("BayesL", "BayesL", false),
+            ("RR-BLUP", "RR-BLUP", false),
         ), (schedule, fast_blocks) in (("ordinary", false), ("fast blocks", [1, 4, 8]))
             @testset "$label $schedule" begin
                 seed = 917
@@ -139,6 +152,20 @@ end
                     metal = fit(method, :stream, :metal, fast_blocks, annotations, seed)
                     compare_outputs(dense, metal, method, annotations)
                 end
+            end
+        end
+
+        @testset "Gaussian fast blocks with weighted Float64 genotypes" begin
+            weighted = copy(phenotypes)
+            weighted.weights = [isodd(i) ? 0.5 : 2.0 for i in 1:n]
+            for method in ("BayesL", "RR-BLUP")
+                options = (; data=weighted, double_precision=true, heterogeneous_residuals=true)
+                dense = fit(method, :dense, :cpu, false, false, 83; options...)
+                # Width one gives the same ordered marker visits as an ordinary sweep.
+                blocks = fit(method, :dense, :cpu, collect(1:p), false, 83; options...)
+                compare_outputs(dense, blocks, method, false)
+                @test_throws ArgumentError fit(method, :dense, :cpu, [1, 5], false, 83;
+                                                independent_blocks=true)
             end
         end
     end

@@ -15,7 +15,7 @@ packed genotype files in JWAS.
 ## Supported Scope
 
 - Single-trait analysis only
-- Methods: `BayesA`, `BayesB`, `BayesC`, and `BayesR`
+- Methods: `BayesA`, `BayesB`, `BayesC`, `BayesR`, `BayesL`, and `RR-BLUP`
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal
 - Unit residual weights only
@@ -203,7 +203,8 @@ gives the number of outer passes directly. Burn-in and sample frequency
 count outer passes. Set the sample frequency to at most the number of
 passes after burn-in to save a posterior draw. BayesR makes one within-block
 sweep per outer pass during burn-in, then repeats each block according to its
-width. BayesA, BayesB, and BayesC repeat according to block width throughout.
+width. BayesA, BayesB, BayesC, BayesL, and RR-BLUP repeat according to block
+width throughout.
 
 `packed_gram_cache` saves the Float32 cross-products on the first fit and
 loads them on later fits with the same packed file, centering data, and block

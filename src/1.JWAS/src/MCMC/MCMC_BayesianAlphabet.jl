@@ -58,7 +58,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 Mi.mpRinvm = Mi.stream_backend.xpRinvx
                 Mi.MArray = Mi.MRinvArray = Mi.MpRinvM = false
             else
-                mGibbs    = GibbsMats(Mi.genotypes,invweights;fast_blocks=mme.MCMCinfo.fast_blocks,use_views=(Mi.method == "BayesC"))
+                use_views = Mi.method == "BayesC" || (fast_blocks !== false && uses_dense_block_views(Mi.method))
+                mGibbs    = GibbsMats(Mi.genotypes,invweights;fast_blocks=mme.MCMCinfo.fast_blocks,use_views)
                 Mi.mArray,Mi.mRinvArray,Mi.mpRinvm  = mGibbs.xArray,mGibbs.xRinvArray,mGibbs.xpRinvx
                 if fast_blocks != false
                     Mi.MArray  = mGibbs.XArray
@@ -266,26 +267,28 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                     else
                         BayesR_block!(Mi, ycorr, mme.R.val, invweights, iter, burnin, mme.MCMCinfo.independent_blocks)
                     end
-                elseif Mi.method =="RR-BLUP"
-                    if is_multi_trait
-                        if Mi.G.constraint==true
-                            megaBayesC0!(Mi,wArray,mme.R.val)
-                        else
-                            MTBayesC0!(Mi,wArray,mme.R.val)
-                        end
+                elseif !is_multi_trait && Mi.method in GAUSSIAN_BLOCK_METHODS
+                    if Mi.storage_mode === :stream
+                        packed_gaussian_sweep!(packed_workspace, Mi, ycorr, mme.R.val)
+                    elseif fast_blocks !== false
+                        Gaussian_block!(Mi, ycorr, mme.R.val, invweights)
+                    elseif Mi.method == "BayesL"
+                        BayesL!(Mi, ycorr, mme.R.val)
                     else
-                        BayesC0!(Mi,ycorr,mme.R.val)
+                        BayesC0!(Mi, ycorr, mme.R.val)
+                    end
+                elseif Mi.method =="RR-BLUP"
+                    if Mi.G.constraint==true
+                        megaBayesC0!(Mi,wArray,mme.R.val)
+                    else
+                        MTBayesC0!(Mi,wArray,mme.R.val)
                     end
                 elseif Mi.method == "BayesL"
-                    if is_multi_trait
-                        #problem with sampleGammaArray
-                        if Mi.G.constraint==true
-                            megaBayesL!(Mi,wArray,mme.R.val)
-                        else
-                            MTBayesL!(Mi,wArray,mme.R.val)
-                        end
+                    #problem with sampleGammaArray
+                    if Mi.G.constraint==true
+                        megaBayesL!(Mi,wArray,mme.R.val)
                     else
-                        BayesL!(Mi,ycorr,mme.R.val)
+                        MTBayesL!(Mi,wArray,mme.R.val)
                     end
                 elseif Mi.method == "GBLUP"
                     if is_multi_trait

@@ -190,6 +190,37 @@ function packed_bayesr_sweep!(w::CPUPackedFastBlockWorkspace, geno, ycorr, vare,
 end
 
 function cpu_bayesr_fast_block_sweep!(w, ycorr, α, δ, xpRinvx, state, iter, burnin)
+    draw! = (j, projection) -> bayesr_draw_marker!(state, α, δ, j, projection, xpRinvx[j])
+    repeats = count -> bayesr_block_nreps(iter, burnin, count)
+    return cpu_ordered_fast_block_sweep!(w, ycorr, α, draw!, repeats)
+end
+
+function packed_gaussian_sweep!(::Nothing, geno, ycorr, vare)
+    return cpu_gaussian_marker_sweep!(geno.stream_backend, ycorr, geno.α[1], geno.mpRinvm,
+                                      gaussian_sweep_state(geno, vare))
+end
+
+function cpu_gaussian_marker_sweep!(backend::Packed2BitBackend, ycorr, α, marker_norms, state)
+    marker_buffer = Vector{eltype(ycorr)}(undef, backend.nObs)
+    for j in eachindex(α)
+        decode_marker!(marker_buffer, backend, j)
+        change = gaussian_draw_marker!(state, α, j, dot(marker_buffer, ycorr), marker_norms[j])
+        BLAS.axpy!(change, marker_buffer, ycorr)
+    end
+    return nothing
+end
+
+function packed_gaussian_sweep!(w::CPUPackedFastBlockWorkspace, geno, ycorr, vare)
+    return cpu_gaussian_fast_block_sweep!(w, ycorr, geno.α[1], geno.mpRinvm,
+                                          gaussian_sweep_state(geno, vare))
+end
+
+function cpu_gaussian_fast_block_sweep!(w, ycorr, α, marker_norms, state)
+    draw! = (j, projection) -> gaussian_draw_marker!(state, α, j, projection, marker_norms[j])
+    return cpu_ordered_fast_block_sweep!(w, ycorr, α, draw!, identity)
+end
+
+function cpu_ordered_fast_block_sweep!(w, ycorr, α, draw!::Draw, repeats::Repeats) where {Draw,Repeats}
     backend = w.backend
     gram_offset = 0
     seekstart(backend.io)
@@ -202,10 +233,9 @@ function cpu_bayesr_fast_block_sweep!(w, ycorr, α, δ, xpRinvx, state, iter, bu
         mul!(projection, transpose(tile), ycorr)
         copyto!(delta, 1, α, first_marker, count)
 
-        repeats = bayesr_block_nreps(iter, burnin, count)
-        @inbounds for _ in 1:repeats, k in 1:count
+        @inbounds for _ in 1:repeats(count), k in 1:count
             j = first_marker + k - 1
-            change = bayesr_draw_marker!(state, α, δ, j, projection[k], xpRinvx[j])
+            change = draw!(j, projection[k])
             if !iszero(change)
                 column_start = gram_offset + (k - 1) * count + 1
                 column = view(w.grams, column_start:(column_start + count - 1))

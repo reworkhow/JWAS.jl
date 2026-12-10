@@ -6,7 +6,10 @@
 # 4) priors
 # 6) starting values
 ################################################################################
-const PACKED_MARKER_METHODS = ("BayesA", "BayesB", "BayesC", "BayesR")
+const GAUSSIAN_BLOCK_METHODS = ("BayesL", "RR-BLUP")
+const PACKED_MARKER_METHODS = ("BayesA", "BayesB", "BayesC", "BayesR", GAUSSIAN_BLOCK_METHODS...)
+
+uses_dense_block_views(method) = method == "BayesC" || method in GAUSSIAN_BLOCK_METHODS
 
 function errors_args(mme)
     if mme.mmePos != 1
@@ -88,7 +91,7 @@ function errors_args(mme)
             end
             if Mi.storage_mode == :stream
                 if !(Mi.method in PACKED_MARKER_METHODS)
-                    error("storage=:stream supports BayesA, BayesB, BayesC, and BayesR.")
+                    error("storage=:stream supports BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP.")
                 end
                 if mme.nModels != 1
                     error("storage=:stream MVP supports single-trait analysis only.")

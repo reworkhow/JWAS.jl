@@ -87,7 +87,8 @@ For each ordinary sweep, JWAS updates markers one at a time.
    - Use the same formulas as dense mode.
    - Use `dot(buffer, yCorr)` for x′y.
    - Use precomputed `xpRinvx[j]` for x′x.
-   - Sample the marker effect and its inclusion indicator or BayesR class.
+   - Sample the marker effect and any inclusion indicator or BayesR class used
+     by the model. BayesL and RR-BLUP keep all markers active.
    - Update `yCorr` with `yCorr += (old_α - new_α) * buffer`.
 
 3. **Reuse** the buffer for the next marker.
@@ -111,7 +112,7 @@ Code: `src/1.JWAS/src/MCMC/MCMC_BayesianAlphabet.jl`, lines 108–124 (inside `M
 ## 7. Supported Scope
 
 - Single-trait analysis only
-- Methods: BayesA, BayesB, BayesC, and BayesR
+- Methods: BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal, with optional saved Gram matrices. See [Fast blocks with a reusable Gram cache](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - Unit residual weights only

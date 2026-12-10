@@ -240,6 +240,10 @@ function bayesr_projection_draw(α, δ, xpRinvx, state)
     return (j, projection) -> JWAS.bayesr_draw_marker!(state, α, δ, j, projection, xpRinvx[j])
 end
 
+function gaussian_projection_draw(α, xpRinvx, state)
+    return (j, projection) -> JWAS.gaussian_draw_marker!(state, α, j, projection, xpRinvx[j])
+end
+
 function JWAS.packed_bayesc_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFastBlockWorkspace},
                                   geno, ycorr, vare, var_effects)
     α = geno.α[1]
@@ -254,6 +258,14 @@ function JWAS.packed_bayesr_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFast
     draw! = bayesr_projection_draw(α, geno.δ[1], geno.mpRinvm, state)
     repetitions = count -> JWAS.bayesr_block_nreps(iter, burnin, count)
     return metal_packed_sweep!(w, ycorr, α, draw!, repetitions)
+end
+
+function JWAS.packed_gaussian_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFastBlockWorkspace},
+                                    geno, ycorr, vare)
+    α = geno.α[1]
+    state = JWAS.gaussian_sweep_state(geno, vare)
+    draw! = gaussian_projection_draw(α, geno.mpRinvm, state)
+    return metal_packed_sweep!(w, ycorr, α, draw!, identity)
 end
 
 function metal_packed_sweep!(w::MetalPackedWorkspace, ycorr, α, draw!::Draw, repetitions) where {Draw}

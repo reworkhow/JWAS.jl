@@ -170,7 +170,7 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, and BayesR. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
+  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
   * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
@@ -231,6 +231,10 @@ function runMCMC(mme::MME,df;
     packed_compute in (:cpu, :metal) ||
         throw(ArgumentError("packed_compute must be :cpu or :metal."))
     packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
+    if fast_blocks !== false && mme.M != 0 && any(Mi -> Mi.method in GAUSSIAN_BLOCK_METHODS, mme.M)
+        (mme.nModels == 1 && length(mme.M) == 1 && RRM == false && independent_blocks == false) ||
+            throw(ArgumentError("BayesL and RR-BLUP fast blocks require sequential single-trait updates with one genotype term and no RRM."))
+    end
     packed_fast_blocks = fast_blocks != false && mme.M != 0 &&
                          any(geno -> geno.storage_mode === :stream, mme.M)
     if packed_gram_cache !== nothing
@@ -243,7 +247,7 @@ function runMCMC(mme::MME,df;
         packed_mode = packed_compute === :metal ? "packed_compute=:metal" : "Packed CPU fast blocks"
         (mme.M != 0 && length(mme.M) == 1 && only(mme.M).storage_mode === :stream &&
          only(mme.M).method in PACKED_MARKER_METHODS && !only(mme.M).isGRM && mme.nModels == 1) ||
-            throw(ArgumentError("$packed_mode requires single-trait BayesA, BayesB, BayesC, or BayesR with one storage=:stream genotype term."))
+            throw(ArgumentError("$packed_mode requires single-trait BayesA, BayesB, BayesC, BayesR, BayesL, or RR-BLUP with one storage=:stream genotype term."))
         (independent_blocks == false && RRM == false &&
          single_step_analysis == false && double_precision == false) ||
             throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
@@ -517,9 +521,9 @@ function runMCMC(mme::MME,df;
                                          has_nonunit_weights=has_nonunit_weights,
                                          block_starts=mme.MCMCinfo.fast_blocks,
                                          storage_mode=Mi.storage_mode)
-            # Dense GibbsMats uses block views only for BayesC. RRM builds no block arrays.
+            # RRM builds no block arrays.
             copies_dense_blocks = RRM == false && Mi.storage_mode === :dense &&
-                                  mme.MCMCinfo.fast_blocks != false && Mi.method != "BayesC"
+                                  mme.MCMCinfo.fast_blocks != false && !uses_dense_block_views(Mi.method)
             copied_block_bytes = copies_dense_blocks ? est.bytes_X : Int128(0)
             retained_extra = shared_genotypes ?
                 max(Int128(genotype_storage_report(Mi).backing_matrix_bytes) - est.bytes_X, Int128(0)) : Int128(0)

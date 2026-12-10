@@ -39,7 +39,7 @@ Interpretation: non-block memory is dominated by one copy of `X` (unit weights) 
 
 Block mode keeps all non-block structures and adds:
 
-- `XArray`: BayesC uses views of `X`. BayesA, BayesB, and BayesR store copied blocks containing another `N x P` values.
+- `XArray`: BayesC and single-trait BayesL and RR-BLUP use views of `X`. BayesA, BayesB, and BayesR store copied blocks containing another `N x P` values.
 - `XpRinvX`: per-block Gram matrices; total elements `sum_i s_i^2` (approximately `P*b` for near-uniform blocks)
 - a temporary block RHS workspace of length up to block size (reused, not `N*P` scale)
 

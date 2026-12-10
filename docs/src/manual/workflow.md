@@ -253,7 +253,7 @@ prefix = prepare_streaming_genotypes(\"genotypes.txt\",separator=',',header=true
 genotypes = get_genotypes(prefix,G,method=\"BayesC\",storage=:stream) #G is optional
 ```
 
-Streaming mode supports single-trait BayesA, BayesB, BayesC, and BayesR with
+Streaming mode supports single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP with
 ordinary sweeps or sequential fast blocks. Use unit residual weights,
 `double_precision=false`, and matching genotype and phenotype IDs in the same order.
 
