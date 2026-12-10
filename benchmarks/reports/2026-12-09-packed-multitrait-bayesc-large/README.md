@@ -103,3 +103,11 @@ julia --project=/path/to/benchmark/environment --startup-file=no --threads=2 \
 julia --project=/path/to/benchmark/environment --startup-file=no --threads=2 \
   benchmarks/reports/2026-12-09-packed-multitrait-bayesc-large/run.jl /path/to/scratch /path/to/report
 ```
+
+The runner checks system memory headroom and disk space before each fit and
+once per second during each timed process. It stops the timer and benchmark
+child together if the sampled RSS exceeds 20 GiB for dense or 10 GiB for
+packed, or if a memory or disk headroom check fails. It also checks the
+process's reported peak RSS after completion. After an interrupted fit, use a
+fresh scratch directory or move aside that route and seed's incomplete fit
+and warmup output before retrying.

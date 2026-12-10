@@ -19,6 +19,7 @@ const GIB = 2^30
 is_dense(route) = startswith(route, "dense")
 is_metal(route) = occursin("metal", route)
 is_fast(route) = endswith(route, "-fast")
+rss_limit(route) = (is_dense(route) ? 20 : 10) * GIB
 
 function logical_bytes(path)
     return sum((filesize(joinpath(dir, file)) for (dir, _, files) in walkdir(path)
@@ -38,6 +39,46 @@ function check_headroom(root, route)
     parse(Int, df_fields[4]) * 1024 >= 10 * GIB || error("Less than 10 GiB of free scratch space")
     logical_bytes(root) <= 2 * GIB || error("Benchmark scratch files exceed 2 GiB")
     return free_fraction
+end
+
+function check_fit_resources(root, route, pid)
+    check_headroom(root, route)
+    pid === nothing && return nothing
+    rss_kib = tryparse(Int, strip(read(ignorestatus(`/bin/ps -o rss= -p $pid`), String)))
+    if rss_kib !== nothing && rss_kib * 1024 > rss_limit(route)
+        error("Benchmark $route exceeds its peak RSS limit of $(rss_limit(route) ÷ GIB) GiB")
+    end
+    return nothing
+end
+
+function run_timed_fit(check_resources, command, log)
+    mktemp() do pid_file, _
+        # The shell records the timed child's PID and replaces itself with Julia.
+        timed = `/usr/bin/time -l /bin/sh -c 'echo "$$" > "$1" || exit 1; shift; exec "$@"' timed-fit $pid_file $command`
+        isolated = ignorestatus(Cmd(timed; detach=true))
+        open(log, "w") do io
+            process = run(pipeline(addenv(isolated, "OPENBLAS_NUM_THREADS"=>"4",
+                "JULIA_NUM_PRECOMPILE_TASKS"=>"2"), stdout=io, stderr=io); wait=false)
+            group = try
+                getpid(process)
+            catch
+                process_running(process) && rethrow()
+                return success(process)
+            end
+            try
+                while process_running(process)
+                    check_resources(tryparse(Int, strip(read(pid_file, String))))
+                    sleep(1)
+                end
+            catch
+                # The timer and its Julia child share an isolated POSIX process group.
+                ccall(:kill, Cint, (Cint, Cint), -group, Base.SIGKILL)
+                wait(process)
+                rethrow()
+            end
+            return success(process)
+        end
+    end
 end
 
 function import_genotypes(prefix, dense)
@@ -77,6 +118,10 @@ end
 
 function run_fit(root, route, seed; warmup=false)
     dense, metal, fast = is_dense(route), is_metal(route), is_fast(route)
+    name = warmup ? "warmup-fit-$route-$seed" : "$route-$seed"
+    folder = joinpath(root, name)
+    (ispath(folder) || islink(folder)) &&
+        error("Fit output already exists at $folder. Move the previous output before retrying or use a fresh scratch directory.")
     panel = joinpath(root, warmup ? "warmup" : "panel")
     phenotype_seconds = @elapsed phenotypes = CSV.read(joinpath(panel, "phenotypes.csv"),
                                                        DataFrame; types=Dict(:ID=>String))
@@ -97,8 +142,6 @@ function run_fit(root, route, seed; warmup=false)
         burnin = warmup ? 1 : fast ? FAST_BURNIN : ORDINARY_BURNIN
         frequency = warmup ? 1 : fast ? FAST_FREQUENCY : ORDINARY_FREQUENCY
         chain_length = fast ? FAST_WIDTH * passes : passes
-        basename = warmup ? "warmup-fit-$route-$seed" : "$route-$seed"
-        folder = joinpath(root, basename)
         cache = !warmup && fast && !dense ? joinpath(root, "shared-fast-gram.bin") : nothing
         cache_status = cache === nothing ? "none" : isfile(cache) ? "reused" : "built"
         println("FIT route=$route seed=$seed warmup=$warmup pass_count=$passes imported_s=$import_seconds")
@@ -109,7 +152,7 @@ function run_fit(root, route, seed; warmup=false)
             packed_compute=metal ? :metal : :cpu, packed_block_size=METAL_WIDTH,
             packed_gram_cache=cache, output_folder=folder, output_marker_effect_samples=false,
             outputEBV=false, output_heritability=false, seed, memory_guard=:error,
-            memory_guard_ratio=dense ? 20*GIB/Sys.total_memory() : 10*GIB/Sys.total_memory(),
+            memory_guard_ratio=rss_limit(route)/Sys.total_memory(),
             shared_genotypes=dense, printout_model_info=false, printout_frequency=passes+1)
         @assert model.MCMCinfo.chain_length == passes
         @assert term.annotations.nsteps == 3
@@ -265,11 +308,9 @@ function main(root, out)
         if !isfile(metrics_path)
             println("Starting $route seed=$seed")
             flush(stdout)
-            cmd = `/usr/bin/time -l $(Base.julia_cmd()) --startup-file=no --threads=2 --project=$project $(abspath(@__FILE__)) --fit $root $route $seed`
-            completed = open(log, "w") do io
-                process = run(pipeline(addenv(ignorestatus(cmd), "OPENBLAS_NUM_THREADS"=>"4",
-                    "JULIA_NUM_PRECOMPILE_TASKS"=>"2"), stdout=io, stderr=io))
-                success(process)
+            cmd = `$(Base.julia_cmd()) --startup-file=no --threads=2 --project=$project $(abspath(@__FILE__)) --fit $root $route $seed`
+            completed = run_timed_fit(cmd, log) do pid
+                check_fit_resources(root, route, pid)
             end
             completed || error("Benchmark $route seed $seed failed:\n" * join(last(readlines(log), 32), '\n'))
         end
@@ -282,7 +323,7 @@ function main(root, out)
         text = read(log, String)
         report.peak_rss_bytes = [measurement(text, "maximum resident set size")]
         report.peak_footprint_bytes = [measurement(text, "peak memory footprint")]
-        @assert report.peak_rss_bytes[1] <= (is_dense(route) ? 20 : 10) * GIB
+        @assert report.peak_rss_bytes[1] <= rss_limit(route)
         process_time = match(r"^\s*([\d.]+)\s+real\s+([\d.]+)\s+user"m, text)
         process_time === nothing && error("Missing whole-process elapsed time")
         report.process_wall_seconds = [parse(Float64, process_time.captures[1])]

@@ -71,7 +71,9 @@ would require separate validation.
 ## Reproduction
 
 Use a Julia project with the feature checkout, Metal, CSV, and DataFrames
-available on Apple silicon. Start with an empty scratch directory.
+available on Apple silicon. Start with an empty scratch directory. The
+shared runner checks memory and disk during each timed process and rejects
+existing output for an incomplete fit. See the [runner's safety checks](../2026-12-09-packed-multitrait-bayesc-large/README.md#reproduction).
 
 ```sh
 julia --project=/path/to/benchmark/environment --startup-file=no --threads=2 \
