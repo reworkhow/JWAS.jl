@@ -239,10 +239,10 @@ marker filtering. See [Annotated BayesC](annotated_bayesc.md) for the method des
 including:
 
 - single-trait dense / `fast_blocks` / streaming annotated BayesC
-- dense 2-trait annotated BayesC with the 4-state joint prior, including
+- dense and packed 2-trait annotated BayesC with the 4-state joint prior, including
   `fast_blocks=true` and `multi_trait_sampler=:I|:II|:auto`
 
-For the dense 2-trait method specifically, including startup `Pi`, supported
+For the 2-trait method, including startup `Pi`, supported
 sampler modes, and output interpretation, see
 [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md).
 
@@ -253,7 +253,7 @@ prefix = prepare_streaming_genotypes(\"genotypes.txt\",separator=',',header=true
 genotypes = get_genotypes(prefix,G,method=\"BayesC\",storage=:stream) #G is optional
 ```
 
-Streaming mode supports single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP with
+Streaming mode supports multi-trait BayesC and single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP with
 ordinary sweeps or sequential fast blocks. Use unit residual weights,
 `double_precision=false`, and matching genotype and phenotype IDs in the same order.
 

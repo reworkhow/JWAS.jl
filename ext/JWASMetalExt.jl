@@ -25,31 +25,37 @@ end
 gram_cache_entries(width) = width * (width - 1) ÷ 2
 const FAST_GRAM_SLAB_ROWS = 8192
 
-function metal_buffer_bytes(backend, width::Int128)
+function metal_buffer_bytes(backend, width::Int128, ntraits=1)
     rows = Int128(backend.nObs)
     packed_bytes = Int128(backend.stride_bytes) * width
-    floats = rows * width + width^2 + rows + 3 * width
+    floats = rows * width + width^2 + width + ntraits * (rows + 2 * width)
     return packed_bytes + sizeof(Float32) * floats
 end
 
-function workspace_bytes(backend, block_size)
+function workspace_bytes(backend, block_size; ntraits=1)
     width = Int128(min(block_size, backend.nMarkers))
     tiles = cld(backend.nMarkers, width)
-    return metal_buffer_bytes(backend, width) + sizeof(Float32) * tiles * gram_cache_entries(width)
+    return metal_buffer_bytes(backend, width, ntraits) +
+           sizeof(Float32) * tiles * gram_cache_entries(width)
 end
+
+mt_workspace_bytes(backend, block_size, ntraits) = workspace_bytes(backend, block_size; ntraits)
 
 function fast_block_tile_width(width)
     # Align larger tile widths for the GPU matrix kernels.
     return width >= 64 && width % 8 != 0 ? cld(width, 64) * 64 : width
 end
 
-function fast_block_workspace_bytes(backend, block_starts)
+function fast_block_workspace_bytes(backend, block_starts; ntraits=1)
     width, entries = fast_block_gram_shape(backend, block_starts)
     tile_width = Int128(fast_block_tile_width(width))
     slab_rows = min(backend.nObs, FAST_GRAM_SLAB_ROWS)
-    return metal_buffer_bytes(backend, tile_width) +
+    return metal_buffer_bytes(backend, tile_width, ntraits) +
            sizeof(Float32) * (entries + slab_rows * tile_width)
 end
+
+mt_fast_block_workspace_bytes(backend, block_starts, ntraits) =
+    fast_block_workspace_bytes(backend, block_starts; ntraits)
 
 @inline function packed_dosage(packed, means, row, marker, stride, centered)
     @inbounds begin
@@ -106,16 +112,17 @@ function stage_tile!(w, first_marker, count)
     return nothing
 end
 
-function metal_buffers(backend, width)
+function metal_buffers(backend, width; ntraits=nothing)
     Metal.functional() || error("Packed Metal sampling needs a functional Metal device.")
     rows = backend.nObs
     Int128(rows) * width < typemax(UInt32) ||
         throw(ArgumentError("Packed Metal tile is too large. Reduce packed_block_size."))
     packed = Metal.MtlArray{UInt8,1,Metal.SharedStorage}(undef, backend.stride_bytes * width)
     means = Metal.MtlArray{Float32,1,Metal.SharedStorage}(undef, width)
-    projection = similar(means)
-    delta = similar(means)
-    residual = Metal.MtlArray{Float32,1,Metal.SharedStorage}(undef, rows)
+    trait_dims = ntraits === nothing ? () : (ntraits,)
+    projection = similar(means, (width, trait_dims...))
+    delta = similar(projection)
+    residual = similar(means, (rows, trait_dims...))
     tile = Metal.MtlArray{Float32,2,Metal.PrivateStorage}(undef, rows, width)
     gram = Metal.MtlArray{Float32,2,Metal.SharedStorage}(undef, width, width)
     gpu = (; packed, means, projection, delta, residual, tile, gram)
@@ -123,9 +130,9 @@ function metal_buffers(backend, width)
     return gpu, host
 end
 
-function make_workspace(backend::JWAS.Packed2BitBackend, block_size::Int)
+function make_workspace(backend::JWAS.Packed2BitBackend, block_size::Int; ntraits=nothing)
     width = min(block_size, backend.nMarkers)
-    gpu, host = metal_buffers(backend, width)
+    gpu, host = metal_buffers(backend, width; ntraits)
     entries = gram_cache_entries(width)
     grams = Matrix{Float32}(undef, entries, cld(backend.nMarkers, width))
     w = MetalPackedWorkspace(backend, gpu, host, grams)
@@ -150,6 +157,8 @@ function make_workspace(backend::JWAS.Packed2BitBackend, block_size::Int)
     end
     return w
 end
+
+make_mt_workspace(backend, block_size, ntraits) = make_workspace(backend, block_size; ntraits)
 
 function build_fast_block_grams!(grams, w)
     backend = w.backend
@@ -201,9 +210,10 @@ function build_fast_block_grams!(grams, w)
     return nothing
 end
 
-function make_fast_block_workspace(backend::JWAS.Packed2BitBackend, block_starts, cache_path)
+function make_fast_block_workspace(backend::JWAS.Packed2BitBackend, block_starts, cache_path;
+                                   ntraits=nothing)
     width, entries = fast_block_gram_shape(backend, block_starts)
-    gpu, host = metal_buffers(backend, fast_block_tile_width(width))
+    gpu, host = metal_buffers(backend, fast_block_tile_width(width); ntraits)
     grams = Vector{Float32}(undef, Int(entries))
     w = MetalPackedFastBlockWorkspace(backend, gpu, host, block_starts, grams)
 
@@ -216,6 +226,9 @@ function make_fast_block_workspace(backend::JWAS.Packed2BitBackend, block_starts
     set_fast_block_diagonals!(w)
     return w
 end
+
+make_mt_fast_block_workspace(backend, block_starts, cache_path, ntraits) =
+    make_fast_block_workspace(backend, block_starts, cache_path; ntraits)
 
 function project_tile!(w, first_marker, count)
     stage_tile!(w, first_marker, count)
@@ -346,6 +359,79 @@ function metal_packed_sweep!(w::MetalPackedFastBlockWorkspace, ycorr, α,
         end
         Metal.synchronize()
         copyto!(ycorr, w.host.residual)
+    end
+    return nothing
+end
+
+function JWAS.packed_mt_bayesc_sweep!(w::Union{MetalPackedWorkspace,MetalPackedFastBlockWorkspace},
+                                     geno, residuals, vare)
+    state = JWAS.packed_mt_bayesc_state(geno, vare, eltype(first(residuals)))
+    GC.@preserve w begin
+        for (trait, residual) in enumerate(residuals)
+            copyto!(view(w.host.residual, :, trait), residual)
+        end
+        seekstart(w.backend.io)
+        metal_mt_blocks!(w, state)
+        Metal.synchronize()
+        for (trait, residual) in enumerate(residuals)
+            gpu_residual = view(w.host.residual, :, trait)
+            if eltype(residual) === Float32
+                copyto!(residual, gpu_residual)
+            else
+                # Apply the GPU's change without rounding the host residual itself.
+                @. residual += gpu_residual - Float32(residual)
+            end
+        end
+    end
+    return nothing
+end
+
+function metal_mt_blocks!(w::MetalPackedWorkspace, state)
+    width = size(w.gpu.tile, 2)
+    for (block, first_marker) in enumerate(1:width:w.backend.nMarkers)
+        count = min(width, w.backend.nMarkers - first_marker + 1)
+        project_tile!(w, first_marker, count)
+        projection = view(w.host.projection, 1:count, :)
+        fill!(w.host.delta, 0f0)
+        changed = false
+        offset = 0
+        for k in 1:count
+            changes = JWAS.packed_mt_bayesc_draw_marker!(state, projection, k, first_marker + k - 1)
+            for trait in axes(projection, 2)
+                change = changes[trait]
+                w.host.delta[k, trait] = change
+                if !iszero(change)
+                    changed = true
+                    if k < count
+                        entries = (offset+1):(offset + count-k)
+                        BLAS.axpy!(change, view(w.grams, entries, block),
+                                  view(projection, (k+1):count, trait))
+                    end
+                end
+            end
+            offset += width - k
+        end
+        if changed
+            mul!(w.gpu.residual, w.gpu.tile, w.gpu.delta, 1f0, 1f0)
+        end
+    end
+    return nothing
+end
+
+function metal_mt_blocks!(w::MetalPackedFastBlockWorkspace, state)
+    gram_offset = 0
+    for (block, first_marker) in enumerate(w.block_starts)
+        count = marker_block_width(w.backend, w.block_starts, block)
+        project_tile!(w, first_marker, count)
+        projection = view(w.host.projection, 1:count, :)
+        fill!(w.host.delta, 0f0)
+        changes = view(w.host.delta, 1:count, :)
+        gram = reshape(view(w.grams, (gram_offset+1):(gram_offset+count^2)), count, count)
+        JWAS.packed_mt_bayesc_block!(state, projection, changes, gram, first_marker, count)
+        if !all(iszero, changes)
+            mul!(w.gpu.residual, w.gpu.tile, w.gpu.delta, 1f0, 1f0)
+        end
+        gram_offset += count^2
     end
     return nothing
 end

@@ -77,7 +77,6 @@ function errors_args(mme)
             end
             if Mi.method == "BayesC" && Mi.annotations !== false && mme.nModels > 1
                 mme.nModels == 2 || error("Annotated multi-trait BayesC currently supports exactly 2 traits.")
-                Mi.storage_mode == :dense || error("Annotated multi-trait BayesC v1 supports storage=:dense only.")
                 Mi.G.constraint == false || error("Annotated multi-trait BayesC v1 supports constraint=false only.")
                 mme.MCMCinfo.RRM == false || error("Annotated multi-trait BayesC v1 does not support random regression model (RRM).")
             end
@@ -86,15 +85,14 @@ function errors_args(mme)
                 if Mi.multi_trait_sampler == :II
                     Mi.method == "BayesC" || error("multi_trait_sampler overrides are supported for BayesC only.")
                     mme.nModels > 1 || error("multi_trait_sampler overrides require multi-trait BayesC.")
-                    Mi.storage_mode == :dense || error("multi_trait_sampler overrides require storage=:dense.")
                 end
             end
             if Mi.storage_mode == :stream
                 if !(Mi.method in PACKED_MARKER_METHODS)
                     error("storage=:stream supports BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP.")
                 end
-                if mme.nModels != 1
-                    error("storage=:stream MVP supports single-trait analysis only.")
+                if mme.nModels > 1 && (Mi.method != "BayesC" || Mi.G.constraint)
+                    error("Multi-trait storage=:stream requires BayesC with constraint=false.")
                 end
                 if mme.MCMCinfo.double_precision == true
                     error("storage=:stream MVP supports Float32 only (double_precision=false).")

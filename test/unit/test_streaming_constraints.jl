@@ -59,11 +59,11 @@ end
                                                     memory_guard=:off)
             end
 
-            @testset "multi-trait is rejected" begin
+            @testset "multi-trait packed methods other than BayesC are rejected" begin
                 pheno_mt = DataFrame(ID=["a1", "a2", "a3", "a4"],
                                      y1=Float32[1.0, -0.2, 0.5, -0.8],
                                      y2=Float32[0.1, 0.2, -0.1, 0.3])
-                global geno = get_genotypes(prefix, [1.0 0.0; 0.0 1.0]; method="BayesC", storage=:stream)
+                global geno = get_genotypes(prefix, [1.0 0.0; 0.0 1.0]; method="BayesB", storage=:stream)
                 model_mt = build_model("y1 = intercept + geno\ny2 = intercept + geno", [1.0 0.0; 0.0 1.0])
                 @test_throws ErrorException runMCMC(model_mt, pheno_mt;
                                                     chain_length=20,

@@ -917,9 +917,13 @@ end
                     "y1 = intercept + annotated_mt_stream\ny2 = intercept + annotated_mt_stream",
                     [1.0 0.2; 0.2 1.0],
                 )
-                err_stream = multitrait_bayesc_annotation_error(model_stream, phenotypes_stream)
+                err_stream = try
+                    multitrait_bayesc_annotation_error(model_stream, reverse(phenotypes_stream))
+                finally
+                    JWAS.close_streaming_backend!(annotated_mt_stream.stream_backend)
+                end
                 @test err_stream isa Exception
-                @test occursin("storage=:dense", sprint(showerror, err_stream))
+                @test occursin("exact genotype/phenotype ID match and order", sprint(showerror, err_stream))
             end
         end
     end

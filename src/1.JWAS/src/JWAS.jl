@@ -37,6 +37,7 @@ include("markers/BayesianAlphabet/BayesR.jl")
 include("markers/BayesianAlphabet/BayesC0L.jl")
 include("markers/BayesianAlphabet/GBLUP.jl")
 include("markers/BayesianAlphabet/MTBayesABC.jl")
+include("markers/packed_multitrait_bayesc.jl")
 include("markers/BayesianAlphabet/MTBayesR.jl")
 include("markers/BayesianAlphabet/MTBayesC0L.jl")
 include("markers/Pi.jl")
@@ -170,7 +171,7 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. For repeated within-block updates on either backend, use `fast_blocks` to select the block boundaries as for dense genotypes.
+  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, and for unconstrained multi-trait packed BayesC. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. Use `fast_blocks` for sequential repeated within-block updates with either backend.
   * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
@@ -235,8 +236,9 @@ function runMCMC(mme::MME,df;
         (mme.nModels == 1 && length(mme.M) == 1 && RRM == false && independent_blocks == false) ||
             throw(ArgumentError("BayesL and RR-BLUP fast blocks require sequential single-trait updates with one genotype term and no RRM."))
     end
-    packed_fast_blocks = fast_blocks != false && mme.M != 0 &&
-                         any(geno -> geno.storage_mode === :stream, mme.M)
+    has_packed_genotypes = mme.M != 0 && any(geno -> geno.storage_mode === :stream, mme.M)
+    packed_fast_blocks = fast_blocks != false && has_packed_genotypes
+    packed_multitrait = mme.nModels > 1 && has_packed_genotypes
     if packed_gram_cache !== nothing
         packed_fast_blocks ||
             throw(ArgumentError("packed_gram_cache requires storage=:stream and fast_blocks."))
@@ -245,9 +247,12 @@ function runMCMC(mme::MME,df;
     metal_extension = nothing
     if packed_compute === :metal || packed_fast_blocks
         packed_mode = packed_compute === :metal ? "packed_compute=:metal" : "Packed CPU fast blocks"
-        (mme.M != 0 && length(mme.M) == 1 && only(mme.M).storage_mode === :stream &&
-         only(mme.M).method in PACKED_MARKER_METHODS && !only(mme.M).isGRM && mme.nModels == 1) ||
-            throw(ArgumentError("$packed_mode requires single-trait BayesA, BayesB, BayesC, BayesR, BayesL, or RR-BLUP with one storage=:stream genotype term."))
+        (has_packed_genotypes && length(mme.M) == 1 &&
+         only(mme.M).method in PACKED_MARKER_METHODS && !only(mme.M).isGRM) ||
+            throw(ArgumentError("$packed_mode requires one storage=:stream genotype term using BayesA, BayesB, BayesC, BayesR, BayesL, or RR-BLUP."))
+        if packed_multitrait && (only(mme.M).method != "BayesC" || only(mme.M).G.constraint)
+            throw(ArgumentError("$packed_mode in a multi-trait model requires BayesC with constraint=false."))
+        end
         (independent_blocks == false && RRM == false &&
          single_step_analysis == false && double_precision == false) ||
             throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
@@ -471,8 +476,7 @@ function runMCMC(mme::MME,df;
     if mme.M != false
         genotypes_id_file = joinpath(output_folder,"IDs_for_individuals_with_genotypes.txt")
         writedlm(genotypes_id_file,mme.M[1].obsID)
-        has_streaming_genotypes = any(Mi.storage_mode == :stream for Mi in mme.M)
-        if has_streaming_genotypes
+        if has_packed_genotypes
             if length(mme.M) != 1
                 error("storage=:stream MVP supports one genotype category only.")
             end
@@ -549,7 +553,19 @@ function runMCMC(mme::MME,df;
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
             packed_extra = if packed_fast_blocks || metal_extension !== nothing
                 bytes = if metal_extension === nothing
-                    cpu_fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks)
+                    starts = mme.MCMCinfo.fast_blocks
+                    workspace_bytes = cpu_fast_block_workspace_bytes(Mi.stream_backend, starts)
+                    if packed_multitrait
+                        width, _ = fast_block_gram_shape(Mi.stream_backend, starts)
+                        workspace_bytes += 2 * sizeof(Float64) * Int128(width) * mme.nModels
+                    end
+                    workspace_bytes
+                elseif packed_multitrait
+                    if packed_fast_blocks
+                        metal_extension.mt_fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks, mme.nModels)
+                    else
+                        metal_extension.mt_workspace_bytes(Mi.stream_backend, packed_block_size, mme.nModels)
+                    end
                 elseif packed_fast_blocks
                     metal_extension.fast_block_workspace_bytes(Mi.stream_backend, mme.MCMCinfo.fast_blocks)
                 else
@@ -559,6 +575,17 @@ function runMCMC(mme::MME,df;
                 bytes
             else
                 Int128(0)
+            end
+            if packed_multitrait
+                trait_bytes = Int128(mme.nModels) *
+                              (6 * sizeof(Float32) * Int128(Mi.nMarkers) + sizeof(Float64) * Int128(Mi.nObs))
+                context_str *= ", trait_state=$(format_bytes_human(trait_bytes))"
+                packed_extra += trait_bytes
+                if has_marker_annotations(Mi)
+                    annotation_bytes = Base.summarysize(Mi.annotations)
+                    context_str *= ", annotation_state=$(format_bytes_human(annotation_bytes))"
+                    packed_extra += annotation_bytes
+                end
             end
             check_marker_memory_guard!(;
                                        mode=guard_mode,
@@ -581,6 +608,12 @@ function runMCMC(mme::MME,df;
             backend = only(mme.M).stream_backend
             setup_seconds = @elapsed packed_workspace = if metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
+            elseif packed_multitrait
+                if packed_fast_blocks
+                    metal_extension.make_mt_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache, mme.nModels)
+                else
+                    metal_extension.make_mt_workspace(backend, packed_block_size, mme.nModels)
+                end
             elseif packed_fast_blocks
                 metal_extension.make_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             else

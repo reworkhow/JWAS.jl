@@ -1,7 +1,7 @@
 # Streaming Genotype Backend
 
-The opt-in streaming backend runs single-trait Bayesian marker models on large
-packed genotype files in JWAS.
+The opt-in streaming backend runs Bayesian marker models on large packed
+genotype files in JWAS.
 
 ## Status and Design
 
@@ -14,8 +14,9 @@ packed genotype files in JWAS.
 
 ## Supported Scope
 
-- Single-trait analysis only
-- Methods: `BayesA`, `BayesB`, `BayesC`, `BayesR`, `BayesL`, and `RR-BLUP`
+- Single-trait `BayesA`, `BayesB`, `BayesC`, `BayesR`, `BayesL`, and `RR-BLUP`
+- Multi-trait `BayesC` with `constraint=false`. Marker annotations are supported
+  for exactly two traits.
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal
 - Unit residual weights only
@@ -148,7 +149,7 @@ out = runMCMC(model, phenotypes;
 
 With Metal.jl 1.13 installed on an Apple silicon Mac, load `Metal` to make the
 optional packed GPU backend available. Use a model with `storage=:stream` and
-the single-trait settings described above.
+the settings described above.
 
 ```julia
 using JWAS, Metal
@@ -170,6 +171,19 @@ SNPs, a 256-SNP block uses about 51 MB of decoded tile space and the Gram cache
 uses about 510 MB of host RAM. Float32 reductions can
 change seeded draws through rounding. Compare posterior summaries and time per
 full sweep for your workload.
+
+Multi-trait BayesC shares the same packed file, decoded tile, and cross-products
+across traits. Metal computes the trait-specific residual projections and
+updates on the GPU. JWAS draws the joint marker effects on the CPU. Extra
+residual, projection, and effect buffers grow with the number of traits.
+For the ordinary CPU sweep, JWAS decodes one marker at a time and reuses
+it across traits.
+
+The marker memory guard includes the packed workspace, per-trait marker
+state and residual vectors, and the retained annotation model. It runs after
+loading the packed metadata and setting up the model. Model equations,
+working allocations, and output add to the process footprint. The number
+of joint inclusion states can grow exponentially with the number of traits.
 
 ## Fast blocks with a reusable Gram cache
 

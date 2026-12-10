@@ -17,15 +17,6 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     is_multi_trait           = mme.nModels != 1
     has_nonunit_weights      = !is_multi_trait && invweights !== false && !is_unit_weights(invweights)
     fast_blocks              = mme.MCMCinfo.fast_blocks
-    if is_multi_trait && mme.M != 0
-        for Mi in mme.M
-            supported_annotated_mt_bayesc = Mi.method == "BayesC" && mme.nModels == 2 && Mi.storage_mode == :dense && Mi.G.constraint == false
-            supported_annotated_mt_bayesr = Mi.method == "BayesR" && mme.nModels == 2 && Mi.storage_mode == :dense && Mi.G.constraint == false
-            if has_marker_annotations(Mi) && !(supported_annotated_mt_bayesc || supported_annotated_mt_bayesr)
-                error("Annotated multi-trait BayesC/BayesR currently supports exactly 2 traits with storage=:dense and constraint=false.")
-            end
-        end
-    end
     ############################################################################
     # Categorical Traits (starting values for maker effects defaulting to 0s)
     ############################################################################
@@ -235,7 +226,9 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 ########################################################################
                 # Marker Effects
                 ########################################################################
-                if Mi.method in ["BayesC","BayesB","BayesA"]
+                if is_multi_trait && Mi.storage_mode === :stream && Mi.method == "BayesC"
+                    packed_mt_bayesc_sweep!(packed_workspace, Mi, wArray, mme.R.val)
+                elseif Mi.method in ["BayesC","BayesB","BayesA"]
                     locus_effect_variances = (Mi.method == "BayesC" ? fill(Mi.G.val,Mi.nMarkers) : Mi.G.val)
                     if is_multi_trait
                         if Mi.G.constraint==true

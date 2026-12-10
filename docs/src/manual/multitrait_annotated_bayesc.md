@@ -1,6 +1,6 @@
 # Multi-Trait Annotated BayesC
 
-Dense 2-trait annotated BayesC lets marker annotations change a marker's joint
+Two-trait annotated BayesC lets marker annotations change a marker's joint
 inclusion prior over the four joint states:
 
 - `00`: excluded from both traits
@@ -8,30 +8,16 @@ inclusion prior over the four joint states:
 - `01`: included for trait 2 only
 - `11`: included for both traits
 
-JWAS currently supports this as a production path for **dense 2-trait BayesC**
-with a marker-specific 4-state prior, under both the standard and fast-block
-marker sweeps. The single-trait annotated BayesC path is documented separately
-in [Annotated BayesC](annotated_bayesc.md).
+JWAS supports a marker-specific four-state prior for dense and packed
+two-trait BayesC, with ordinary sweeps or sequential fast blocks. The
+single-trait method is described in [Annotated BayesC](annotated_bayesc.md).
 
 ## Support Boundaries
 
-Dense 2-trait annotated BayesC currently supports:
-
-- exactly 2 traits
-- `storage=:dense`
-- `constraint=false`
-- the standard dense sweep with `fast_blocks=false`
-- the exact sequential fast-block sweep with `fast_blocks != false` and `independent_blocks=false`
-- the optional approximate independent-block sweep with `fast_blocks != false` and `independent_blocks=true`
-
-It does **not** support:
-
-- `storage=:stream`
-- `constraint=true`
-- more than 2 traits
-
-If you need single-trait dense, fast-block, independent-block, or streaming
-annotated BayesC, use [Annotated BayesC](annotated_bayesc.md).
+Annotated multi-trait BayesC requires exactly two traits and `constraint=false`.
+Use `storage=:dense` for dense inputs or `storage=:stream` for packed inputs.
+Both support ordinary sweeps and sequential fast blocks. Dense inputs also
+support the optional approximate independent-block sweep.
 
 ## Method Overview
 
@@ -68,33 +54,24 @@ submodels:
 
 ## Input Requirements
 
-- Current support is:
-  - dense 2-trait `method="BayesC"`
+- Use two traits with `method="BayesC"`.
 - Pass annotations through `get_genotypes(...; annotations=...)`.
 - `annotations` must be a numeric matrix with one row per marker in the raw genotype input.
 - JWAS applies the same marker QC/filtering mask to `annotations` as it applies to genotypes.
 - JWAS prepends an intercept column automatically after filtering. Users should not include an intercept column.
 - Annotation columns must be non-constant and not perfectly collinear after JWAS adds the intercept.
 
-Dense 2-trait annotated BayesC v1 requires:
-
-- exactly 2 traits
-- `storage=:dense`
-- `constraint=false`
-- either the standard sweep (`fast_blocks=false`) or the fast-block sweep (`fast_blocks != false`)
-
-Dense 2-trait annotated BayesC v1 does **not** support:
-
-- `storage=:stream`
-- `constraint=true`
-- more than 2 traits
-
-If you need single-trait streaming or single-trait block annotated BayesC, those
-remain available on the original single-trait annotated BayesC path.
+For packed fits, prepare the file with `prepare_streaming_genotypes` and pass its
+prefix to `get_genotypes(prefix, G; storage=:stream, method="BayesC", annotations)`.
+Use unit observation weights and one phenotype row per genotype in the same
+order. Each row needs a phenotype for at least one fitted trait. The joint
+missing-phenotype sampler handles missing values for the other trait. See
+the [streaming guide](streaming_genotype_backend.md) for CPU and Metal options
+and memory use.
 
 ## Startup Behavior
 
-Dense 2-trait annotated BayesC starts from a marker-level joint prior row.
+Two-trait annotated BayesC starts from a marker-level joint prior row.
 JWAS accepts two startup forms:
 
 - `Pi = 0.0`
@@ -130,7 +107,7 @@ Those checks happen during model setup, before marker variance scaling.
 
 ## Sampler Selection
 
-Dense 2-trait annotated BayesC supports explicit sampler selection through
+Two-trait annotated BayesC supports explicit sampler selection through
 `multi_trait_sampler`:
 
 - `:auto`
@@ -149,7 +126,7 @@ Use:
 
 The same sampler choices apply to both:
 
-- the standard dense sweep (`fast_blocks=false`)
+- the ordinary sweep (`fast_blocks=false`)
 - the fast-block sweep (`fast_blocks != false`)
 
 The fast-block sweep also supports explicit block starts, for example
@@ -219,7 +196,7 @@ Add `independent_blocks=true` only for the approximate independent-block sweep.
 
 ## Output Interpretation
 
-The annotation output for dense 2-trait annotated BayesC uses three named steps:
+The two-trait annotation output uses three named steps:
 
 - `step1_zero_vs_active`
 - `step2_11_vs_singleton`
