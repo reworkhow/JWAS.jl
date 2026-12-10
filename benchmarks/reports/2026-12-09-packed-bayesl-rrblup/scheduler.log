@@ -1,0 +1,49 @@
+2026-12-09T18:00:02 START BayesL dense seed=64001 free_memory=85% disk=133.9GiB
+2026-12-09T18:00:51 DONE BayesL dense seed=64001 fit=6.057s peak_footprint=11.34GiB peak_RSS=11.72GiB swaps=0 gram=unused output=2849189B
+2026-12-09T18:00:51 START BayesL dense seed=64002 free_memory=84% disk=133.9GiB
+2026-12-09T18:01:25 DONE BayesL dense seed=64002 fit=5.879s peak_footprint=10.96GiB peak_RSS=11.24GiB swaps=0 gram=unused output=2848744B
+2026-12-09T18:01:25 START BayesL packed-cpu seed=64001 free_memory=84% disk=133.9GiB
+2026-12-09T18:02:19 DONE BayesL packed-cpu seed=64001 fit=32.553s peak_footprint=0.92GiB peak_RSS=1.21GiB swaps=0 gram=unused output=2848821B
+2026-12-09T18:02:19 START BayesL packed-cpu seed=64002 free_memory=85% disk=133.9GiB
+2026-12-09T18:03:14 DONE BayesL packed-cpu seed=64002 fit=32.587s peak_footprint=0.91GiB peak_RSS=1.20GiB swaps=0 gram=unused output=2848987B
+2026-12-09T18:03:14 START BayesL packed-metal seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:04:12 DONE BayesL packed-metal seed=64001 fit=4.724s peak_footprint=1.33GiB peak_RSS=1.71GiB swaps=0 gram=unused output=2849130B
+2026-12-09T18:04:12 START BayesL packed-metal seed=64002 free_memory=85% disk=133.9GiB
+2026-12-09T18:04:54 DONE BayesL packed-metal seed=64002 fit=4.641s peak_footprint=1.34GiB peak_RSS=1.71GiB swaps=0 gram=unused output=2849213B
+2026-12-09T18:04:54 START BayesL dense-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:05:34 DONE BayesL dense-fast seed=64001 fit=12.823s peak_footprint=10.39GiB peak_RSS=10.68GiB swaps=0 gram=unused output=2848947B
+2026-12-09T18:05:34 START BayesL dense-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:06:13 DONE BayesL dense-fast seed=64002 fit=12.713s peak_footprint=10.32GiB peak_RSS=10.71GiB swaps=0 gram=unused output=2848945B
+2026-12-09T18:06:13 START BayesL packed-cpu-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:06:53 DONE BayesL packed-cpu-fast seed=64001 fit=17.092s peak_footprint=1.04GiB peak_RSS=1.33GiB swaps=0 gram=build output=2848816B
+2026-12-09T18:06:53 START BayesL packed-cpu-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:07:29 DONE BayesL packed-cpu-fast seed=64002 fit=13.747s peak_footprint=1.04GiB peak_RSS=1.34GiB swaps=0 gram=reuse output=2848831B
+2026-12-09T18:07:29 START BayesL packed-metal-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:08:18 DONE BayesL packed-metal-fast seed=64001 fit=11.105s peak_footprint=1.34GiB peak_RSS=1.72GiB swaps=0 gram=reuse output=2849091B
+2026-12-09T18:08:18 START BayesL packed-metal-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:09:07 DONE BayesL packed-metal-fast seed=64002 fit=11.105s peak_footprint=1.34GiB peak_RSS=1.72GiB swaps=0 gram=reuse output=2848912B
+2026-12-09T18:09:07 START RR-BLUP dense seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:09:40 DONE RR-BLUP dense seed=64001 fit=5.604s peak_footprint=10.84GiB peak_RSS=11.17GiB swaps=0 gram=unused output=2834361B
+2026-12-09T18:09:40 START RR-BLUP dense seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:10:17 DONE RR-BLUP dense seed=64002 fit=5.741s peak_footprint=10.95GiB peak_RSS=11.37GiB swaps=0 gram=unused output=2835218B
+2026-12-09T18:10:17 START RR-BLUP packed-cpu seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:11:11 DONE RR-BLUP packed-cpu seed=64001 fit=32.092s peak_footprint=0.89GiB peak_RSS=1.18GiB swaps=0 gram=unused output=2834695B
+2026-12-09T18:11:11 START RR-BLUP packed-cpu seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:12:06 DONE RR-BLUP packed-cpu seed=64002 fit=32.500s peak_footprint=0.91GiB peak_RSS=1.18GiB swaps=0 gram=unused output=2835214B
+2026-12-09T18:12:06 START RR-BLUP packed-metal seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:12:49 DONE RR-BLUP packed-metal seed=64001 fit=4.638s peak_footprint=1.25GiB peak_RSS=1.62GiB swaps=0 gram=unused output=2834916B
+2026-12-09T18:12:49 START RR-BLUP packed-metal seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:13:31 DONE RR-BLUP packed-metal seed=64002 fit=4.595s peak_footprint=1.25GiB peak_RSS=1.63GiB swaps=0 gram=unused output=2835632B
+2026-12-09T18:13:31 START RR-BLUP dense-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:14:11 DONE RR-BLUP dense-fast seed=64001 fit=12.189s peak_footprint=10.34GiB peak_RSS=10.63GiB swaps=0 gram=unused output=2835163B
+2026-12-09T18:14:11 START RR-BLUP dense-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:14:50 DONE RR-BLUP dense-fast seed=64002 fit=12.164s peak_footprint=10.33GiB peak_RSS=10.61GiB swaps=0 gram=unused output=2835744B
+2026-12-09T18:14:50 START RR-BLUP packed-cpu-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:15:27 DONE RR-BLUP packed-cpu-fast seed=64001 fit=13.250s peak_footprint=1.01GiB peak_RSS=1.30GiB swaps=0 gram=reuse output=2834863B
+2026-12-09T18:15:27 START RR-BLUP packed-cpu-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:16:03 DONE RR-BLUP packed-cpu-fast seed=64002 fit=13.076s peak_footprint=1.01GiB peak_RSS=1.30GiB swaps=0 gram=reuse output=2835929B
+2026-12-09T18:16:03 START RR-BLUP packed-metal-fast seed=64001 free_memory=85% disk=133.8GiB
+2026-12-09T18:16:52 DONE RR-BLUP packed-metal-fast seed=64001 fit=10.645s peak_footprint=1.34GiB peak_RSS=1.71GiB swaps=0 gram=reuse output=2834765B
+2026-12-09T18:16:52 START RR-BLUP packed-metal-fast seed=64002 free_memory=85% disk=133.8GiB
+2026-12-09T18:17:41 DONE RR-BLUP packed-metal-fast seed=64002 fit=10.650s peak_footprint=1.32GiB peak_RSS=1.71GiB swaps=0 gram=reuse output=2835894B
+2026-12-09T18:17:41 REQUESTED FITS COMPLETE
