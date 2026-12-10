@@ -6,8 +6,12 @@ const TRAITS = ("y1", "y2")
 const ROUTES = ("dense", "packed-cpu", "packed-metal",
                 "dense-fast", "packed-cpu-fast", "packed-metal-fast")
 const FAST_WIDTH, METAL_WIDTH = 32, 256
-const ORDINARY_PASSES, ORDINARY_BURNIN, ORDINARY_FREQUENCY = 16, 4, 2
-const FAST_PASSES, FAST_BURNIN, FAST_FREQUENCY = 6, 1, 1
+const BENCHMARK_PROFILE = get(ENV, "JWAS_MT_BENCH_PROFILE", "short")
+BENCHMARK_PROFILE in ("short", "long") || error("JWAS_MT_BENCH_PROFILE must be short or long")
+const ORDINARY_PASSES, ORDINARY_BURNIN, ORDINARY_FREQUENCY =
+    BENCHMARK_PROFILE == "long" ? (192, 48, 4) : (16, 4, 2)
+const FAST_PASSES, FAST_BURNIN, FAST_FREQUENCY =
+    BENCHMARK_PROFILE == "long" ? (48, 12, 1) : (6, 1, 1)
 const BLAS_THREADS = 4
 const MODEL_NAME = "large_mt_bench_genotypes"
 const GIB = 2^30
@@ -270,6 +274,11 @@ function main(root, out)
             completed || error("Benchmark $route seed $seed failed:\n" * join(last(readlines(log), 32), '\n'))
         end
         report = CSV.read(metrics_path, DataFrame; stringtype=String)
+        expected_schedule = is_fast(route) ? (FAST_PASSES, FAST_BURNIN, FAST_FREQUENCY) :
+                            (ORDINARY_PASSES, ORDINARY_BURNIN, ORDINARY_FREQUENCY)
+        observed_schedule = (only(report.passes), only(report.burnin), only(report.sample_frequency))
+        observed_schedule == expected_schedule ||
+            error("Scratch data for $route seed $seed use a different chain schedule. Use a fresh scratch directory.")
         text = read(log, String)
         report.peak_rss_bytes = [measurement(text, "maximum resident set size")]
         report.peak_footprint_bytes = [measurement(text, "peak memory footprint")]
