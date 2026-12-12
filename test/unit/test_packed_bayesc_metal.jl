@@ -24,6 +24,40 @@ if get(ENV, "RUN_METAL_TESTS", "false") == "true"
     using Metal
     Metal.functional() || error("RUN_METAL_TESTS requires a functional Metal device.")
 
+    @testset "Ordinary Metal Gram entries agree with CPU for tall tiles" begin
+        n, width, tail = 50_000, 256, 3
+        p = width + tail
+        calls = rand(MersenneTwister(17), UInt8(0):UInt8(2), n, p)
+        # Use a fixed center so the expected integer cross-products are exact in Float32.
+        centered = Float32.(calls) .- 1f0
+        reference = transpose(centered) * centered
+        expected_full = [reference[i, j] for j in 1:width for i in (j+1):width]
+        expected_tail = [i <= tail ? reference[width+i, width+j] : 0f0
+                         for j in 1:width for i in (j+1):width]
+
+        mktemp() do path, io
+            # Write only the packed calls for this fixture, about 3 MB.
+            stride = cld(n, 4)
+            packed = zeros(UInt8, stride, p)
+            for j in 1:p, i in 1:n
+                byte, lane = divrem(i-1, 4)
+                packed[byte+1, j] |= calls[i, j] << (2*lane)
+            end
+            write(io, packed)
+            flush(io)
+            backend = JWAS.Packed2BitBackend(
+                path, path, io, n, p, p, stride, true, ones(Float32, p),
+                [reference[j, j] for j in 1:p], fill(0.5f0, p), p/2,
+                string.(1:n), string.(1:p), collect(1:p), true, zeros(UInt8, stride))
+
+            extension = Base.get_extension(JWAS, :JWASMetalExt)
+            workspace = extension.make_mt_workspace(backend, width, 2)
+            @test size(workspace.grams) == (length(expected_full), 2)
+            @test maximum(abs, view(workspace.grams, :, 1) .- expected_full) == 0f0
+            @test maximum(abs, view(workspace.grams, :, 2) .- expected_tail) == 0f0
+        end
+    end
+
     function run_packed_metal_test(prefix, phenotype, output_folder;
                                    compute, center, seed, pi, starting_value)
         global packed_metal_test_genotypes = get_genotypes(

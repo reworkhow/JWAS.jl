@@ -142,7 +142,10 @@ function make_workspace(backend::JWAS.Packed2BitBackend, block_size::Int; ntrait
         for (block, first_marker) in enumerate(1:width:backend.nMarkers)
             count = min(width, backend.nMarkers - first_marker + 1)
             stage_tile!(w, first_marker, count)
-            mul!(gpu.gram, transpose(gpu.tile), gpu.tile)
+            # MPSGraph can read past the row count in tall transposed products (#180).
+            Metal.with(Metal.matmul_alg => :native, Metal.matmul_precision => :default) do
+                mul!(gpu.gram, transpose(gpu.tile), gpu.tile)
+            end
             Metal.synchronize()
 
             # Only later SNPs use a projection updated by the current draw.
