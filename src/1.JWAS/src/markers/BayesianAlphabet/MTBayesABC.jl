@@ -3,32 +3,133 @@
 # Gibbs sampler I: only one of the t indicator lables is sampled at a time.
 # Gibbs sampler II: all indicator labels are sampled jointly, can be used for the restrictive model assuming any particular locus affects all traits or none of them.
 
-struct GlobalPiPrior{P}
+struct GlobalPiPrior{P,ZeroMissing}
     big_pi::P
 end
+
+GlobalPiPrior(pi) = GlobalPiPrior{typeof(pi),false}(pi)
 
 struct MarkerSpecificPiPrior{T}
     snp_pi::T
 end
 
-@inline log_prior(prior::GlobalPiPrior, marker::Integer, state::AbstractVector{<:Real}) =
+@inline log_prior(prior::GlobalPiPrior{P,false}, marker::Integer, state::AbstractVector{<:Real}) where {P} =
     log(prior.big_pi[state])
+
+@inline log_prior(prior::GlobalPiPrior{P,true}, marker::Integer, state::AbstractVector{<:Real}) where {P} =
+    log(get(prior.big_pi, state, 0.0))
 
 @inline log_prior(prior::MarkerSpecificPiPrior, marker::Integer, state::AbstractVector{<:Real}) =
     log(prior.snp_pi[marker, annotated_bayesc_mt_state_index(state)])
 
+uses_joint_mt_bayesc(genotypes, ntraits) =
+    ntraits > 1 && genotypes.method == "BayesC" && !genotypes.G.constraint
+
+has_all_mt_bayesc_states(pi, ntraits) =
+    ispow2(length(pi)) && trailing_zeros(length(pi)) == ntraits
+
+function mt_bayesc_support_connected(pi, ntraits; include_zero=false)
+    # A complete binary cube is connected without traversing its edges.
+    if has_all_mt_bayesc_states(pi, ntraits) &&
+       (include_zero || all(>(0), values(pi)))
+        return true
+    end
+
+    remaining = Set(Tuple(Bool.(state)) for (state, probability) in pi
+                    if include_zero || probability > 0)
+    length(remaining) <= 1 && return true
+
+    # Sampler I can move along exactly the edges that flip one indicator.
+    pending = [pop!(remaining)]
+    while !isempty(pending) && !isempty(remaining)
+        state = collect(pop!(pending))
+        for trait in eachindex(state)
+            state[trait] = !state[trait]
+            neighbor = Tuple(state)
+            if neighbor in remaining
+                delete!(remaining, neighbor)
+                push!(pending, neighbor)
+            end
+            state[trait] = !state[trait]
+        end
+    end
+    return isempty(remaining)
+end
+
 function mt_bayesc_sampler_mode(genotypes, nModels)
-    sampler = getproperty(genotypes, :multi_trait_sampler)
-    sampler == :auto && return length(genotypes.π) == 2^nModels ? :I : :II
-    sampler in (:I, :II) || error("multi_trait_sampler must be one of :auto, :I, or :II.")
-    return sampler
+    sampler = genotypes.multi_trait_sampler
+    sampler in (:auto, :I, :II) || error("multi_trait_sampler must be one of :auto, :I, or :II.")
+    sampler !== :auto && return sampler
+    # Before setup, Pi may still be the default scalar sentinel.
+    if genotypes.method != "BayesC" || !(genotypes.π isa AbstractDict)
+        return length(genotypes.π) == 2^nModels ? :I : :II
+    end
+    return mt_bayesc_support_connected(genotypes.π, nModels) ? :I : :II
+end
+
+function validate_mt_bayesc_pi(genotypes, ntraits)
+    pi = genotypes.π
+    pi isa AbstractDict && !(pi isa IdDict) ||
+        throw(ArgumentError("Multi-trait BayesC Pi must be a dictionary that compares binary state labels by value."))
+    all(state -> state isa AbstractVector && length(state) == ntraits &&
+                 all(value -> value isa Real && (isequal(value, 0) || isequal(value, 1)), state), keys(pi)) ||
+        throw(ArgumentError("Multi-trait BayesC Pi state labels must have $ntraits binary indicators written as 0 or 1."))
+    all(probability -> probability isa Real && isfinite(probability) && probability >= 0, values(pi)) ||
+        throw(ArgumentError("Multi-trait BayesC Pi probabilities must be finite and nonnegative."))
+    !isempty(pi) && round(sum(values(pi)); digits=2) == 1.0 ||
+        throw(ArgumentError("Summation of probabilities of Pi is not equal to one."))
+
+    if genotypes.multi_trait_sampler === :I
+        mt_bayesc_support_connected(pi, ntraits) ||
+            throw(ArgumentError("multi_trait_sampler=:I cannot move between disconnected positive-probability Pi states. Use multi_trait_sampler=:II or :auto."))
+        # The Dirichlet update can give positive mass to any declared key.
+        if genotypes.estimatePi && !has_marker_annotations(genotypes) && any(iszero, values(pi))
+            mt_bayesc_support_connected(pi, ntraits; include_zero=true) ||
+                throw(ArgumentError("multi_trait_sampler=:I cannot move between disconnected Pi states when estimatePi=true. Use multi_trait_sampler=:II or :auto."))
+        end
+    end
+    return nothing
+end
+
+function mt_bayesc_initial_indicators(genotypes)
+    effects = genotypes.α
+    ntraits = genotypes.ntraits
+    effect_type = eltype(first(effects))
+    all_active = ones(effect_type, ntraits)
+    if get(genotypes.π, all_active, 0.0) > 0
+        return [ones(effect_type, genotypes.nMarkers) for _ in 1:ntraits]
+    end
+
+    states = [state for (state, probability) in genotypes.π if probability > 0]
+    sort!(states; by=state -> (-genotypes.π[state], Tuple(state)))
+    indicators = [zeros(effect_type, genotypes.nMarkers) for _ in 1:ntraits]
+    for marker in 1:genotypes.nMarkers
+        index = findfirst(state -> all(trait -> state[trait] == 1 || iszero(effects[trait][marker]),
+                                       1:ntraits), states)
+        if index === nothing
+            throw(ArgumentError("Starting marker effects for marker $(genotypes.markerID[marker]) require a positive-probability Pi state that includes every trait with a nonzero effect."))
+        end
+        state = states[index]
+        for trait in 1:ntraits
+            indicators[trait][marker] = state[trait]
+        end
+    end
+    return indicators
+end
+
+function mt_bayesabc_global_prior(genotypes, ntraits)
+    pi = genotypes.π
+    if genotypes.method == "BayesC" && pi isa AbstractDict && !has_all_mt_bayesc_states(pi, ntraits)
+        return GlobalPiPrior{typeof(pi),true}(pi)
+    end
+    return GlobalPiPrior(pi)
 end
 
 function mt_bayesc_block_context(genotypes, nModels)
     prior = if has_marker_annotations(genotypes) && genotypes.method == "BayesC"
         MarkerSpecificPiPrior(genotypes.annotations.snp_pi)
     else
-        GlobalPiPrior(genotypes.π)
+        mt_bayesabc_global_prior(genotypes, nModels)
     end
     sampler_mode = mt_bayesc_sampler_mode(genotypes, nModels)
     return prior, sampler_mode
@@ -38,7 +139,7 @@ function MTBayesABC!(genotypes,ycorr_array,vare,locus_effect_variances,nModels)
     prior = if has_marker_annotations(genotypes) && genotypes.method == "BayesC" && genotypes.ntraits == 2
         MarkerSpecificPiPrior(genotypes.annotations.snp_pi)
     else
-        GlobalPiPrior(genotypes.π)
+        mt_bayesabc_global_prior(genotypes, nModels)
     end
     sampler_mode = mt_bayesc_sampler_mode(genotypes, nModels)
     if sampler_mode == :I  # Gibbs sampler I

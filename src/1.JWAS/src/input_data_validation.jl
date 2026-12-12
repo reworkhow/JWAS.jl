@@ -115,7 +115,9 @@ function errors_args(mme)
                     mme.MCMCinfo.output_heritability = false
                 end
             end
-            if mme.nModels > 1 && Mi.π != 0.0
+            if uses_joint_mt_bayesc(Mi, mme.nModels) && mme.MCMCinfo.RRM == false && Mi.π != 0.0
+                validate_mt_bayesc_pi(Mi, mme.nModels)
+            elseif mme.nModels > 1 && Mi.π != 0.0
                 if round(sum(values(Mi.π)),digits=2)!=1.0
                   error("Summation of probabilities of Pi is not equal to one.")
                 end
@@ -529,6 +531,9 @@ function init_mixed_model_equations(mme,df,starting_value)
                 Mi.α = map((mme.MCMCinfo.double_precision ? Float64 : Float32),Mi.α)
             end
             Mi.α = [Mi.α[(traiti-1)*nsol+1:traiti*nsol] for traiti = 1:Mi.ntraits]
+            if uses_joint_mt_bayesc(Mi, mme.nModels) && mme.MCMCinfo.RRM == false
+                Mi.δ = mt_bayesc_initial_indicators(Mi)
+            end
         end
     end
 end

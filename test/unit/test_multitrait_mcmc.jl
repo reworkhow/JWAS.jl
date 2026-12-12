@@ -252,12 +252,101 @@ end
 
 @testset "Multi-trait BayesC sampler default and auto selection" begin
     G = [1.0 0.5; 0.5 1.0]
+    Pi = Dict([a, b] => 0.25 for a in (0.0, 1.0) for b in (0.0, 1.0))
 
     geno_default = get_genotypes(genofile, G, separator=',', method="BayesC")
-    geno_auto = get_genotypes(genofile, G, separator=',', method="BayesC", multi_trait_sampler=:auto)
+    geno_auto = get_genotypes(genofile, G; separator=',', method="BayesC", Pi, multi_trait_sampler=:auto)
 
     @test geno_default.multi_trait_sampler == :I
     @test geno_auto.multi_trait_sampler == :auto
+    @test JWAS.mt_bayesc_sampler_mode(geno_auto, 2) == :I
+end
+
+@testset "Multi-trait BayesC restricted joint Pi support" begin
+    mktempdir() do tmpdir
+        data = DataFrame(ID=string.(1:6), y1=[0.1, 0.3, 0.5, 0.2, 0.0, 0.1],
+                         y2=[0.2, 0.1, 0.2, 0.4, 0.3, 0.0])
+        markers = DataFrame(ID=data.ID, snp1=[0, 1, 2, 2, 1, 0], snp2=[1, 2, 0, 1, 0, 2])
+        genotype_path = joinpath(tmpdir, "genotypes.csv")
+        CSV.write(genotype_path, markers)
+        packed_path = JWAS.prepare_streaming_genotypes(genotype_path;
+            output_prefix=joinpath(tmpdir, "packed"), center=false, quality_control=false)
+        G, R = [0.15 0.05; 0.05 0.2], [1.0 0.2; 0.2 1.0]
+        expected_keys = Set((trait, marker) for trait in ("y1", "y2") for marker in ("snp1", "snp2"))
+
+        function fit_restricted_pi(source, storage, fast_blocks, Pi, sampler;
+                                   starting_value=false, estimatePi=false)
+            global restricted_pi_geno = get_genotypes(
+                source, G; method="BayesC", storage, center=false, quality_control=false,
+                G_is_marker_variance=true, estimate_variance=false, Pi, estimatePi,
+                multi_trait_sampler=sampler, starting_value,
+            )
+            try
+                model = build_model("y1 = intercept + restricted_pi_geno; y2 = intercept + restricted_pi_geno",
+                                    R; estimate_variance=false)
+                output = runMCMC(model, data; chain_length=300, burnin=25,
+                                 output_samples_frequency=1, seed=727, fast_blocks,
+                                 output_folder=tempname(tmpdir), outputEBV=false,
+                                 output_heritability=false, output_marker_effect_samples=false)
+                effects = output["marker effects restricted_pi_geno"]
+                keys = [(string(row.Trait), strip(c -> isspace(c) || c == '"' || c == '\'',
+                         string(row.Marker_ID))) for row in eachrow(effects)]
+                @test nrow(effects) == length(expected_keys)
+                @test allunique(keys)
+                @test Set(keys) == expected_keys
+                return Dict(key => (estimate=row.Estimate, frequency=row.Model_Frequency)
+                            for (key, row) in zip(keys, eachrow(effects)))
+            finally
+                if storage === :stream
+                    JWAS.close_streaming_backend!(restricted_pi_geno.stream_backend)
+                end
+                global restricted_pi_geno = nothing
+            end
+        end
+
+        disconnected = Dict([0.0, 0.0] => 0.5, [1.0, 1.0] => 0.5)
+        padded = merge(disconnected, Dict([0.0, 1.0] => 0.0, [1.0, 0.0] => 0.0))
+        connected = Dict([0.0, 0.0] => 0.25, [1.0, 0.0] => 0.5, [0.0, 1.0] => 0.25)
+        for (source, storage, blocks) in ((genotype_path, :dense, false), (packed_path, :stream, [1, 2]))
+            @testset "$storage storage" begin
+                for prior in (disconnected, padded)
+                    fit_auto = fit_restricted_pi(source, storage, blocks, prior, :auto)
+                    fit_joint = fit_restricted_pi(source, storage, blocks, prior, :II)
+                    @test fit_auto == fit_joint
+                    @test all(summary -> 0 < summary.frequency < 1, values(fit_auto))
+                    @test all(marker -> fit_auto[("y1", marker)].frequency ==
+                                       fit_auto[("y2", marker)].frequency, ("snp1", "snp2"))
+                    @test_throws r"disconnected.*:II" fit_restricted_pi(source, storage, blocks, prior, :I)
+                end
+
+                # The all-active state is absent, but a start active only in trait 1 is valid.
+                start = Float32[0.1, 0, 0, 0]
+                fit_auto = fit_restricted_pi(source, storage, blocks, connected, :auto; starting_value=start)
+                fit_coordinate = fit_restricted_pi(source, storage, blocks, connected, :I; starting_value=start)
+                @test fit_auto == fit_coordinate
+                @test all(summary -> 0 < summary.frequency < 1, values(fit_auto))
+                @test all(marker -> fit_auto[("y1", marker)].frequency +
+                                   fit_auto[("y2", marker)].frequency < 1, ("snp1", "snp2"))
+                @test_throws r"Starting marker effects.*Pi" fit_restricted_pi(
+                    source, storage, blocks, connected, :I; starting_value=Float32[0.1, 0, 0.1, 0])
+            end
+        end
+
+        # Estimation can activate a supplied key that started at zero.
+        estimated = Dict([0.0, 0.0] => 1.0, [1.0, 1.0] => 0.0)
+        fit_auto = fit_restricted_pi(genotype_path, :dense, false, estimated, :auto; estimatePi=true)
+        @test all(summary -> 0 < summary.frequency < 1, values(fit_auto))
+        @test all(marker -> fit_auto[("y1", marker)].frequency ==
+                           fit_auto[("y2", marker)].frequency, ("snp1", "snp2"))
+        @test_throws r"disconnected.*:II" fit_restricted_pi(
+            genotype_path, :dense, false, estimated, :I; estimatePi=true)
+
+        signed_zero = Dict([-0.0, 0.0] => 0.5, [1.0, 1.0] => 0.5)
+        @test_throws r"Pi state labels" fit_restricted_pi(
+            genotype_path, :dense, false, signed_zero, :auto)
+        @test_throws r"compares binary state labels by value" fit_restricted_pi(
+            genotype_path, :dense, false, IdDict(disconnected), :auto)
+    end
 end
 
 @testset "Multi-trait annotated BayesC" begin

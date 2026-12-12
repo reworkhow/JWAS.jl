@@ -78,7 +78,9 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 GBLUP_setup(Mi)
             end
             Mi.β                  = [copy(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #partial marker effeccts used in BayesB
-            Mi.δ                  = [ones(typeof(Mi.α[traiti][1]),Mi.nMarkers) for traiti = 1:Mi.ntraits] #inclusion indicator for marker effects
+            if !uses_joint_mt_bayesc(Mi, mme.nModels)
+                Mi.δ = [ones(eltype(Mi.α[trait]), Mi.nMarkers) for trait in 1:Mi.ntraits]
+            end
             Mi.meanAlpha          = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
             Mi.meanAlpha2         = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
             Mi.meanDelta          = [zero(Mi.δ[traiti]) for traiti = 1:Mi.ntraits] #inclusion indicator for marker effects

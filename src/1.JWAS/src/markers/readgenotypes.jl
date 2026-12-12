@@ -200,13 +200,17 @@ O3,0,0,2,1,1
 * In Bayesian variable selection methods, `Pi` for single-trait analyses is a number; `Pi` for multi-trait analyses is
   a dictionary such as `Pi=Dict([1.0; 1.0]=>0.7,[1.0; 0.0]=>0.1,[0.0; 1.0]=>0.1,[0.0; 0.0]=>0.1)`, defaulting to `all markers
   have effects (Pi = 0.0)` in single-trait analysis and `all markers have effects on all traits
-  (Pi=Dict([1.0; 1.0]=>1.0,[0.0; 0.0]=>0.0))` in multi-trait analysis. `Pi` is estimated if `estimatePi` = true, , defaulting to `false`.
+  (Pi=Dict([1.0; 1.0]=>1.0,[0.0; 0.0]=>0.0))` in multi-trait analysis. For unannotated BayesC, set
+  `estimatePi=false` to fix the supplied probabilities. With `estimatePi=true` (the default), declared
+  states with zero starting probability can acquire positive probability.
 * Scale parameter for prior of marker effect variance is estimated if `estimate_scale` = true, defaulting to `false`.
 * `annotations` enables annotation-aware BayesC/BayesR. Supply a numeric matrix with one row per raw marker; JWAS prepends an intercept column internally after marker QC/filtering.
   `get_genotypes` validates and stores this raw annotation information. If a method's annotation prior depends on the eventual number of traits
   (for example annotated multi-trait BayesC), JWAS finalizes that method-specific internal state later in `build_model()`.
-* `multi_trait_sampler` controls how multi-trait BayesC chooses between Gibbs sampler I and II:
-  `:I` is the default, `:auto` preserves the existing support-based dispatch, and `:II` forces joint-state updates.
+* For unconstrained multi-trait BayesC, sampler `:I` is the default and changes one trait's inclusion
+  indicator at a time. It requires that the states with positive probability be reachable from one another
+  by such changes. Use `:auto` to select sampler `:II` when this condition fails, or `:II` to always
+  draw the joint state in one step.
 * `storage=:dense` (default) keeps the existing in-memory dense loading behavior.
   `storage=:stream` loads an opt-in packed backend prepared by `prepare_streaming_genotypes`.
 

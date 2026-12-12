@@ -114,15 +114,11 @@ Two-trait annotated BayesC supports explicit sampler selection through
 - `:I`
 - `:II`
 
-The default is `:I` for multi-trait BayesC. `:auto` still preserves the current
-JWAS dispatch rule when you request it explicitly. For annotated 2-trait
-BayesC, `:auto` typically uses sampler I because the model starts with all four
-joint states available.
-
-Use:
-
-- `:I` to force the one-bit-flip sampler
-- `:II` to force the full joint-state sampler
+Sampler `:I` is the default and changes one trait's inclusion indicator at
+a time. The states with positive probability must be reachable from one
+another by those changes. For example, if `00` and `11` both have positive
+probability and the other two states have zero probability, use `:II` to draw
+the joint state in one step or `:auto` to select it automatically.
 
 The same sampler choices apply to both:
 
