@@ -13,18 +13,16 @@ end
 function megaBayesC0!(genotypes,wArray,vare)
     Threads.@threads for i in 1:length(wArray) #ntraits
         BayesL!(genotypes.mArray,genotypes.mRinvArray,genotypes.mpRinvm,
-                wArray[i],genotypes.α[i],[1.0],vare[i,i],genotypes.G.val[i,i])
+                wArray[i],genotypes.α[i],nothing,vare[i,i],genotypes.G.val[i,i])
     end
 end
 
 function BayesC0!(genotypes,ycorr,vare)
     BayesL!(genotypes.mArray,genotypes.mRinvArray,genotypes.mpRinvm,
-            ycorr,genotypes.α[1],[1.0],vare,genotypes.G.val)
+            ycorr,genotypes.α[1],nothing,vare,genotypes.G.val)
 end
 
-function gaussian_sweep_state(vare, vEff, gammaArray)
-    # The ordinary sampler uses the common variance for a one-element scale array.
-    local_scales = gammaArray !== nothing && length(gammaArray) > 1 ? gammaArray : nothing
+function gaussian_sweep_state(vare, vEff, local_scales)
     return (; vare, λ=vare/vEff, local_scales)
 end
 

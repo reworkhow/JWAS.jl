@@ -234,6 +234,6 @@ function calcMTQ!(Q,nMarkers,ntraits,alphaArray,Gi)
     end
 end
 
-function calcSTQ!(Q,nMarkers,alphaArray,Gi)
-    Q .= alphaArray.^2 ./Gi
+function calcSTQ!(Q,nMarkers,alphaArray,precision)
+    Q .= abs2.(alphaArray) .* precision
 end
