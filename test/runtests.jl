@@ -73,6 +73,7 @@ println()
         include(joinpath(@__DIR__, "unit", "test_bayesc_no_copy_regressions.jl"))
         include(joinpath(@__DIR__, "unit", "test_inferred_run_precision.jl"))
         include(joinpath(@__DIR__, "unit", "test_single_trait_mme.jl"))
+        include(joinpath(@__DIR__, "unit", "test_saved_draws.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesl_local_scales.jl"))
         @testset "Memory Guardrails" begin
             include(joinpath(@__DIR__, "unit", "test_memory_guardrails.jl"))

@@ -176,6 +176,32 @@ end
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
+# Number of draws a schedule saves, or an ArgumentError when it saves none (#200).
+#
+# `chain_length` is the number of iterations for an ordinary schedule, and the number of
+# outer passes for fast blocks (JWAS divides `chain_length` by the block width, so pass the
+# resolved outer-pass count). `burnin` and `output_samples_frequency` count iterations of
+# that same schedule. A schedule that retains no draw returns zero estimates and reports
+# success, so every schedule is checked before the chain starts.
+function saved_draw_count(chain_length::Integer, burnin::Integer, output_samples_frequency::Integer;
+                          fast_blocks::Bool = false)
+    output_samples_frequency >= 1 ||
+        throw(ArgumentError("output_samples_frequency must be at least 1, got $output_samples_frequency."))
+    passes_after_burnin = chain_length - burnin
+    if fast_blocks
+        passes_after_burnin > 0 ||
+            throw(ArgumentError("Fast blocks resolved to $chain_length outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
+        output_samples_frequency <= passes_after_burnin ||
+            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
+    else
+        passes_after_burnin > 0 ||
+            throw(ArgumentError("burnin=$burnin leaves no iteration after burn-in in a chain of length $chain_length. Reduce burnin to at most $(chain_length - 1)."))
+        output_samples_frequency <= passes_after_burnin ||
+            throw(ArgumentError("The schedule saves no draws: output_samples_frequency=$output_samples_frequency but only $passes_after_burnin iteration(s) follow burnin=$burnin. Set output_samples_frequency to at most $passes_after_burnin."))
+    end
+    return div(passes_after_burnin, output_samples_frequency)
+end
+
 function runMCMC(mme::MME,df;
                 #Data
                 heterogeneous_residuals           = false,
@@ -338,7 +364,7 @@ function runMCMC(mme::MME,df;
                    printout_model_info,printout_frequency, single_step_analysis,
                    fitting_J_vector,missing_phenotypes,
                    update_priors_frequency,outputEBV,output_heritability,prediction_equation,
-                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks)
+                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks,nothing)
     ############################################################################
     # Check 1)Arguments; 2)Input Pedigree,Genotype,Phenotypes,
     #       3)output individual IDs; 4)Priors  5)Prediction equation
@@ -384,12 +410,9 @@ function runMCMC(mme::MME,df;
             flush(stdout)
         end
     end
-    if fast_blocks != false && RRM == false
-        passes_after_burnin = mme.MCMCinfo.chain_length - burnin
-        passes_after_burnin > 0 ||
-            throw(ArgumentError("Fast blocks resolved to $(mme.MCMCinfo.chain_length) outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
-        output_samples_frequency <= passes_after_burnin ||
-            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
+    if RRM == false
+        mme.MCMCinfo.nSavedDraws = saved_draw_count(mme.MCMCinfo.chain_length, burnin, output_samples_frequency;
+                                                    fast_blocks = fast_blocks != false)
     end
     ############################################################################
     # Adhoc functions
@@ -750,6 +773,7 @@ function getMCMCinfo(mme)
     @printf("%-30s %20s\n","starting_value",mme.sol != false ? "true" : "false")
     @printf("%-30s %20d\n","printout_frequency",MCMCinfo.printout_frequency)
     @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
+    @printf("%-30s %20s\n","saved_draws",MCMCinfo.nSavedDraws === nothing ? "not checked" : string(MCMCinfo.nSavedDraws))
     @printf("%-30s %20s\n","output_marker_effect_samples",MCMCinfo.output_marker_effect_samples ? "true" : "false")
     # @printf("%-30s %20s\n","constraint",MCMCinfo.constraint ? "true" : "false")
     @printf("%-30s %19s\n","constraint on residual variance",mme.R.constraint ? "true" : "false")
