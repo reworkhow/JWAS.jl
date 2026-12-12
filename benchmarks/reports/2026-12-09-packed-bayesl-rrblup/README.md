@@ -1,5 +1,7 @@
 # Production BayesL and RR-BLUP benchmark on 50,000 individuals × 50,000 SNPs
 
+> The BayesL runs here used the incorrect single-trait local-scale update described in [#186](https://github.com/reworkhow/JWAS.jl/issues/186). Use the [corrected BayesL comparisons](../2026-12-12-bayesl-local-scales/README.md) for this panel. RR-BLUP uses a common variance and skips this update.
+
 ## Observed runtime and memory
 
 All 24 production fits completed in 17 minutes 39 seconds. Packed fits peaked at 1.34 GiB physical footprint. Dense fits peaked at 11.34 GiB. For ordinary sweeps, packed Metal achieved a 7.0× target speedup over packed CPU for both models. [Per-fit measurements](measurements.csv) · [Scheduler log](scheduler.log)
