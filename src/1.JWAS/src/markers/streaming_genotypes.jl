@@ -134,9 +134,55 @@ function _read_first_line(path::AbstractString)
     end
 end
 
+@inline function _separator_char(separator)
+    separator isa AbstractChar && return separator
+    text = string(separator)
+    length(text) == 1 || error("separator must be a single character, got '$text'.")
+    return first(text)
+end
+
+# Split one CSV record into fields with CSV quoting rules: a field may be wrapped
+# in double quotes, a quoted field may contain the separator, and two double
+# quotes inside a quoted field stand for one literal double quote. The quotes are
+# removed, so `"m1"` and `m1` give the same ID (issue #204). The field count is
+# kept, including empty fields.
+function _csv_split_record(record::AbstractString, separator)
+    sep = _separator_char(separator)
+    fields = String[]
+    buf = IOBuffer()
+    in_quotes = false
+    i = firstindex(record)
+    last_index = lastindex(record)
+    while i <= last_index
+        ch = record[i]
+        if in_quotes
+            if ch == '"'
+                next_i = nextind(record, i)
+                if next_i <= last_index && record[next_i] == '"'
+                    print(buf, '"')
+                    i = next_i
+                else
+                    in_quotes = false
+                end
+            else
+                print(buf, ch)
+            end
+        elseif ch == '"'
+            in_quotes = true
+        elseif ch == sep
+            push!(fields, String(take!(buf)))
+        else
+            print(buf, ch)
+        end
+        i = nextind(record, i)
+    end
+    push!(fields, String(take!(buf)))
+    return fields
+end
+
 function _header_marker_ids(file::AbstractString, separator, header::Bool)
     first_line = _read_first_line(file)
-    fields = collect(eachsplit(chomp(first_line), separator; keepempty=true))
+    fields = _csv_split_record(chomp(first_line), separator)
     if length(fields) < 2
         error("Genotype file must contain an ID column and at least one marker column.")
     end
@@ -235,22 +281,17 @@ function _scan_streaming_stats!(file::AbstractString,
 
             for line in eachline(io)
                 nobs += 1
-                token_iter = eachsplit(chomp(line), separator; keepempty=true)
-                first_state = iterate(token_iter)
-                first_state === nothing && error("Encountered an empty genotype row.")
-                obs_token, state = first_state
-                println(obs_io, obs_token)
+                fields = _csv_split_record(chomp(line), separator)
+                isempty(fields) && error("Encountered an empty genotype row.")
+                println(obs_io, fields[1])
 
                 j = 0
-                while true
-                    next_state = iterate(token_iter, state)
-                    next_state === nothing && break
-                    token, state = next_state
+                for field in @view fields[2:end]
                     j += 1
                     if j > nmarkers
                         error("Row $nobs has more marker columns than expected ($nmarkers).")
                     end
-                    value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
+                    value, is_missing = _parse_genotype_token(field, missing_value32, missing_value)
                     if is_missing
                         missing_counts[j] += 1
                     else
@@ -343,16 +384,11 @@ function _write_row_major_spool!(file::AbstractString,
                 next!(prog)
                 fill!(packed_row, 0x00)
 
-                token_iter = eachsplit(chomp(line), separator; keepempty=true)
-                first_state = iterate(token_iter)
-                first_state === nothing && error("Encountered an empty genotype row.")
-                _, state = first_state # skip ID token
+                fields = _csv_split_record(chomp(line), separator)
+                isempty(fields) && error("Encountered an empty genotype row.")
 
                 j = 0
-                while true
-                    next_state = iterate(token_iter, state)
-                    next_state === nothing && break
-                    token, state = next_state
+                for field in @view fields[2:end] # skip the ID field
                     j += 1
                     if j > nmarkers_all
                         error("Row $rows_seen has more marker columns than expected ($nmarkers_all).")
@@ -360,7 +396,7 @@ function _write_row_major_spool!(file::AbstractString,
 
                     pos = selected_map[j]
                     if pos > 0
-                        value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
+                        value, is_missing = _parse_genotype_token(field, missing_value32, missing_value)
                         code = is_missing ? UInt8(3) : UInt8(round(Int, value))
                         byte_idx = ((pos - 1) >>> 2) + 1
                         shift = ((pos - 1) & 0x03) << 1
