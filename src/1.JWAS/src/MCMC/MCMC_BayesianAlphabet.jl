@@ -12,9 +12,9 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     has_categorical_trait    = "categorical"         ∈ mme.traits_type
     has_binary_trait         = "categorical(binary)" ∈ mme.traits_type
     has_censored_trait       = "censored"            ∈ mme.traits_type
-    missing_phenotypes       = mme.MCMCinfo.missing_phenotypes
     causal_structure         = mme.causal_structure
     is_multi_trait           = mme.nModels != 1
+    impute_missing           = is_multi_trait && mme.MCMCinfo.missing_phenotypes
     has_nonunit_weights      = !is_multi_trait && invweights !== false && !is_unit_weights(invweights)
     fast_blocks              = mme.MCMCinfo.fast_blocks
     ############################################################################
@@ -152,8 +152,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
             wArray[traiti]        = unsafe_wrap(Array,ptr,length(mme.obsID))
         end
 
-        #Starting value for Ri is made based on missing value pattern
-        #(imputed phenotypes will not used to compute first mmeRhs)
+        # Use observed-data precision until the first residual covariance draw.
         Ri         = mkRi(mme,df,invweights)
         dropzeros!(Ri)
     end
@@ -195,10 +194,9 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
         end
         addVinv(mme)
         # 1.2 Update Right-hand-side of MME
-        if is_multi_trait
-            if mme.MCMCinfo.missing_phenotypes==true
-              ycorr[:]=sampleMissingResiduals(mme,ycorr)
-            end
+        observed_data_locations = iter == 1 || !mme.R.estimate_variance
+        if impute_missing && !observed_data_locations
+            ycorr[:] = sampleMissingResiduals(mme, ycorr)
         end
         ycorr[:] = ycorr + mme.X*mme.sol
         if is_multi_trait
@@ -217,6 +215,10 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
         end
 
         ycorr[:] = ycorr - mme.X*mme.sol
+        if impute_missing && observed_data_locations
+            # Refresh missing residuals using the updated location effects.
+            ycorr[:] = sampleMissingResiduals(mme, ycorr)
+        end
         ########################################################################
         # 2. Marker Effects
         ########################################################################

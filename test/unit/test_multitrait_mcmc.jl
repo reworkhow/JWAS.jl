@@ -3,6 +3,109 @@ using Test, JWAS, DataFrames, CSV, JWAS.Datasets
 using LinearAlgebra
 using Random
 
+@testset "Multi-trait missing phenotypes with fixed residual covariance" begin
+    @testset "One-marker posterior with an intercept" begin
+        mktempdir() do tmpdir
+            calls = reshape(Float32[0, 2, 2, 2], :, 1)
+            covariance = [1.0 0.0; 0.0 1.0]
+            global fixed_residual_geno = get_genotypes(
+                calls, covariance; method="BayesC", center=false, quality_control=false,
+                G_is_marker_variance=true, estimate_variance=false, estimatePi=false,
+            )
+            data = DataFrame(ID=string.(1:4), y1=zeros(4), y2=[0.0, 0.0, missing, missing])
+            model = build_model("y1 = intercept + fixed_residual_geno; y2 = intercept + fixed_residual_geno",
+                                covariance; estimate_variance=false)
+            output = runMCMC(model, data; chain_length=70_000, burnin=10_000,
+                             output_samples_frequency=10, seed=7,
+                             output_folder=joinpath(tmpdir, "results"), outputEBV=false,
+                             output_heritability=false, output_marker_effect_samples=false)
+            markers = output["marker effects fixed_residual_geno"]
+            @test nrow(markers) == 2
+            marker = only(eachrow(filter(row -> row.Trait == "y2" && string(row.Marker_ID) == "1", markers)))
+            # Removing the flat intercept leaves observed dosages of -1 and 1.
+            @test marker.Estimate ≈ 0 atol=0.05
+            @test marker.SD^2 ≈ 1/3 atol=0.05
+        end
+    end
+
+    @testset "Posterior with a fixed covariate and random effect" begin
+        mktempdir() do tmpdir
+            calls = [0, 0, 2, 1, 2, 1, 1, 2]
+            data = DataFrame(ID=string.(eachindex(calls)),
+                             age=[-1, 0, 1, 2, 5, 6, 7, 8],
+                             litter=repeat(["A", "B"], 4),
+                             y1=[-1.1, missing, 0.5, 2.4, 0.0, 1.2, 1.3, 2.8],
+                             y2=[1.0, 0.2, 2.1, 1.6, missing, missing, missing, missing])
+            residual_cov = [0.9 0.25; 0.25 1.2]
+            group_cov = [0.5 0.12; 0.12 0.7]
+            marker_cov = [0.8 0.1; 0.1 1.1]
+
+            # Derive the Gaussian posterior directly from observed responses.
+            n = nrow(data)
+            trait_design = hcat(ones(n), data.age, data.litter .== "A", data.litter .== "B", calls)
+            design = kron(Matrix{Float64}(I, 2, 2), trait_design)
+            response = vcat(data.y1, data.y2)
+            observed = .!ismissing.(response)
+            observed_design = design[observed, :]
+            observed_cov = kron(residual_cov, Matrix{Float64}(I, n, n))[observed, observed]
+            prior_precision = zeros(10, 10)
+            for indices in ([3, 8], [4, 9])
+                prior_precision[indices, indices] = inv(group_cov)
+            end
+            marker_indices = [5, 10]
+            prior_precision[marker_indices, marker_indices] = inv(marker_cov)
+            posterior_precision = Symmetric(observed_design' * (observed_cov \ observed_design) + prior_precision)
+            posterior_mean = posterior_precision \ (observed_design' * (observed_cov \ Float64.(response[observed])))
+            posterior_variance = diag(inv(posterior_precision))
+
+            csv_path = joinpath(tmpdir, "genotypes.csv")
+            CSV.write(csv_path, DataFrame(ID=data.ID, snp1=calls))
+            packed_path = JWAS.prepare_streaming_genotypes(csv_path;
+                output_prefix=joinpath(tmpdir, "packed"), center=false, quality_control=false)
+            for (source, storage) in ((csv_path, :dense), (packed_path, :stream))
+                @testset "$storage storage" begin
+                    global fixed_mixed_geno = get_genotypes(
+                        source, marker_cov; method="BayesC", storage, center=false, quality_control=false,
+                        G_is_marker_variance=true, estimate_variance=false, estimatePi=false,
+                    )
+                    try
+                        model = build_model("y1 = intercept + age + litter + fixed_mixed_geno; " *
+                                            "y2 = intercept + age + litter + fixed_mixed_geno",
+                                            residual_cov; estimate_variance=false)
+                        set_covariate(model, "age")
+                        set_random(model, "litter", group_cov; estimate_variance=false)
+                        output = runMCMC(model, data; chain_length=60_000, burnin=10_000,
+                                         output_samples_frequency=5, seed=13,
+                                         output_folder=joinpath(tmpdir, string(storage)), outputEBV=false,
+                                         output_heritability=false, output_marker_effect_samples=false)
+                        markers = output["marker effects fixed_mixed_geno"]
+                        @test nrow(markers) == 2
+                        for (trait, index) in zip(("y1", "y2"), marker_indices)
+                            marker = only(eachrow(filter(row -> row.Trait == trait &&
+                                                         row.Marker_ID == "snp1", markers)))
+                            @test marker.Estimate ≈ posterior_mean[index] atol=0.08
+                            @test marker.SD^2 ≈ posterior_variance[index] atol=0.08
+                        end
+                        locations = output["location parameters"]
+                        for (trait, offset) in (("y1", 0), ("y2", 5))
+                            for (effect, level, column) in (("age", "age", 2), ("litter", "A", 3), ("litter", "B", 4))
+                                location = only(eachrow(filter(row -> row.Trait == trait &&
+                                    row.Effect == effect && row.Level == level, locations)))
+                                @test location.Estimate ≈ posterior_mean[offset+column] atol=0.08
+                                @test location.SD^2 ≈ posterior_variance[offset+column] atol=0.08
+                            end
+                        end
+                    finally
+                        if storage === :stream
+                            JWAS.close_streaming_backend!(fixed_mixed_geno.stream_backend)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
+
 function exact_mt_bayesc_state_probs(x::AbstractVector,
                                      y_by_trait::AbstractVector,
                                      vare::AbstractMatrix,
