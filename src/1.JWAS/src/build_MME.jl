@@ -23,6 +23,8 @@ end
   to 4.0. If **R** is not provided, a value is calculated from responses (phenotypes).
 * By default, all variabels in model_equations are factors (categorical) and fixed. Set variables
   to be covariates (continuous) or random using functions `set_covariate()` or `set_random()`.
+* Include each genotype term in every trait equation of a multi-trait model. Non-genotype terms
+  may differ between trait equations.
 * The argument `estimate_variance` indicates whether to estimate the residual variance; `estimate_variance=true` is the default.
 
 ```julia
@@ -85,38 +87,47 @@ function build_model(model_equations::AbstractString,
     ############################################################################
     # Genotypes (will be added to MME)
     ############################################################################
-    genotypes = []
-    whichterm = 1
+    genotype_symbols = Symbol[]
+    genotype_equations = Dict{Symbol,Set{Int}}()
     for term in modelTerms
-      term_symbol = Symbol(split(term.trmStr,":")[end])
-	      if isdefined(Main,term_symbol) #@isdefined can be used to test whether a local variable or object field is defined
-	          if typeof(getfield(Main,term_symbol)) == Genotypes
-	          term.random_type = "genotypes"
-	          genotypei = getfield(Main,term_symbol)
-	          genotypei.name = string(term_symbol)
-	          if genotypei.name ∉ map(x->x.name, genotypes) #only save unique genotype
-	            genotypei.ntraits = nModels
-	            genotypei.trait_names = string.(lhsVec)
-	            # Annotation setup happens in two phases: get_genotypes stores the
-	            # raw annotation design/start information, and build_model
-	            # finalizes any method-specific state that depends on ntraits.
-	            finalize_marker_annotation_setup!(genotypei)
-	            if genotypei.multi_trait_sampler == :II
-	              genotypei.method == "BayesC" || error("multi_trait_sampler overrides are supported for BayesC only.")
-	              nModels > 1 || error("multi_trait_sampler overrides require multi-trait BayesC.")
-	            end
-	            if nModels != 1
-	              genotypei.G.df = genotypei.G.df + nModels
-	            end
-            if genotypei.G.val != false || genotypei.genetic_variance.val != false
-              if size(genotypei.G.val,1) != nModels && size(genotypei.genetic_variance.val,1) != nModels
-                error("The genomic covariance matrix is not a ",nModels," by ",nModels," matrix.")
-              end
-            end
-            push!(genotypes,genotypei)
-          end
+      term_symbol = Symbol(split(term.trmStr, ':')[end])
+      if isdefined(Main, term_symbol) && getfield(Main, term_symbol) isa Genotypes
+        term.random_type = "genotypes"
+        push!(genotype_symbols, term_symbol)
+        push!(get!(Set{Int}, genotype_equations, term_symbol), term.iModel)
+      end
+    end
+    for term_symbol in unique(genotype_symbols)
+      equations = genotype_equations[term_symbol]
+      if length(equations) != nModels
+        missing_traits = join((lhsVec[i] for i in 1:nModels if i ∉ equations), ", ")
+        throw(ArgumentError("Genotype term '$term_symbol' is missing from the equations for $missing_traits. Include each genotype term in every trait equation."))
+      end
+    end
+
+    genotypes = []
+    for term_symbol in genotype_symbols
+      genotypei = getfield(Main, term_symbol)
+      genotypei.name = string(term_symbol)
+      genotypei.name ∈ map(x -> x.name, genotypes) && continue
+      genotypei.ntraits = nModels
+      genotypei.trait_names = string.(lhsVec)
+      # get_genotypes stores the annotation inputs. The annotation state that
+      # depends on the number of traits is finalized here.
+      finalize_marker_annotation_setup!(genotypei)
+      if genotypei.multi_trait_sampler == :II
+        genotypei.method == "BayesC" || error("multi_trait_sampler overrides are supported for BayesC only.")
+        nModels > 1 || error("multi_trait_sampler overrides require multi-trait BayesC.")
+      end
+      if nModels != 1
+        genotypei.G.df = genotypei.G.df + nModels
+      end
+      if genotypei.G.val != false || genotypei.genetic_variance.val != false
+        if size(genotypei.G.val,1) != nModels && size(genotypei.genetic_variance.val,1) != nModels
+          error("The genomic covariance matrix is not a ",nModels," by ",nModels," matrix.")
         end
       end
+      push!(genotypes, genotypei)
     end
 
   #create mme with genotypes
