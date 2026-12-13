@@ -20,6 +20,10 @@ prepare_streaming_genotypes
 set_covariate
 set_random
 runMCMC
+marker_trace_info
+each_marker_draw
+read_marker_effects
+export_marker_effects
 outputEBV
 outputMCMCsamples
 describe

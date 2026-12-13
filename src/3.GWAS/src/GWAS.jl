@@ -1,11 +1,23 @@
 """
     GWAS(marker_effects_file;header=true)
 
+Accepts a JWAS text trace or a binary trace. Binary draws are processed one at a time.
+
 Compute the model frequency for each marker (the probability the marker is included in the model) using samples of marker effects stored in **marker_effects_file**.
 """
 function GWAS(marker_effects_file;header=true)
     println("Compute the model frequency for each marker (the probability the marker is included in the model).")
     file = marker_effects_file
+    if _is_binary_trace(file)
+        return each_marker_draw(file) do draws
+            counts = zeros(Int, draws.info.nmarkers)
+            for x in draws
+                counts .+= .!iszero.(x)
+            end
+            ids = header ? draws.info.marker_ids : collect(1:length(counts))
+            DataFrame(marker_ID=ids, modelfrequency=counts ./ length(draws))
+        end
+    end
     if header==true
         samples,markerID =readdlm(file,',',header=true)
     else
@@ -17,6 +29,107 @@ function GWAS(marker_effects_file;header=true)
     return out
 end
 
+# The historical text reader parses Float32 decimals into Float64.
+# Match those exact values in window calculations, including threshold ties.
+_gwas_value(x::Float32) = iszero(x) ? Float64(x) : parse(Float64, string(x))
+_gwas_value(x::Float64) = x
+
+function _gwas_order(ids, expected)
+    ids == expected && return nothing
+    lookup = Dict(id => j for (j, id) in enumerate(ids))
+    length(lookup) == length(ids) == length(expected) && all(id -> haskey(lookup, id), expected) ||
+        throw(ArgumentError("Marker IDs in the trace do not match the model."))
+    return [lookup[id] for id in expected]
+end
+
+function _with_gwas_draws(f, path, ids)
+    if _is_binary_trace(path)
+        return each_marker_draw(path) do stream
+            order = _gwas_order(stream.info.marker_ids, ids)
+            draws = (map(_gwas_value, isnothing(order) ? x : view(x, order)) for x in stream)
+            f(draws, stream.info.iterations)
+        end
+    end
+    data, header = readdlm(path, ',', header=true)
+    order = _gwas_order(vec(string.(header)), ids)
+    cols = isnothing(order) ? axes(data, 2) : order
+    f((data[i,cols] for i in axes(data,1)), nothing)
+end
+
+function _gwas_genotypes(model, file)
+    if model isa AbstractMatrix
+        ids = _is_binary_trace(file) ? marker_trace_info(file).marker_ids :
+              vec(string.(readdlm(file, ',', header=true)[2]))
+        return model, ids, axes(model, 1)
+    end
+    term = first(model.M)
+    if length(model.M) > 1 && _is_binary_trace(file)
+        name = marker_trace_info(file).genotype
+        term = only(filter(t -> t.name == name, model.M))
+    end
+    if term.storage_mode === :stream
+        return term.stream_backend, term.markerID, term.obsID
+    elseif term.output_genotypes isa AbstractMatrix && size(term.output_genotypes, 2) > 0
+        return term.output_genotypes, term.markerID, model.output_ID
+    else
+        return term.genotypes, term.markerID, term.obsID
+    end
+end
+
+_gwas_bv(X::AbstractMatrix, effects, cols) = X[:,cols] * effects[cols]
+_gwas_bv(X::AbstractMatrix, effects) = X * effects
+function _gwas_bv(X::Packed2BitBackend, effects, cols=eachindex(effects))
+    scores = zeros(Float64, X.nObs)
+    marker = similar(scores)
+    for j in cols
+        iszero(effects[j]) && continue
+        decode_marker!(marker, X, j)
+        BLAS.axpy!(effects[j], marker, scores)
+    end
+    return scores
+end
+
+function _window_samples(file, ids, X, windows, local_EBV, nind)
+    _with_gwas_draws(file, ids) do samples, _
+        nWindows = length(windows)
+        winVar = zeros(length(samples), nWindows)
+        winVarProps = similar(winVar)
+        localEBV = local_EBV ? zeros(nind, nWindows) : nothing
+        @showprogress desc="running GWAS..." for (i, α) in enumerate(samples)
+            genVar = var(_gwas_bv(X, α))
+            for (j, cols) in enumerate(windows)
+                values = _gwas_bv(X, α, cols)
+                winVar[i,j] = var(values)
+                winVarProps[i,j] = winVar[i,j] / genVar
+                if local_EBV
+                    localEBV[:,j] += (values - localEBV[:,j]) / i
+                end
+            end
+        end
+        return winVar, winVarProps, localEBV
+    end
+end
+
+function _window_correlations(files, ids, X, windows)
+    _with_gwas_draws(files[1], ids) do x, iters1
+        _with_gwas_draws(files[2], ids) do y, iters2
+            length(x) == length(y) || throw(ArgumentError("GWAS requires paired marker draws."))
+            if iters1 !== nothing && iters2 !== nothing && iters1 != iters2
+                throw(ArgumentError("GWAS requires matching marker trace iterations."))
+            end
+            gcov = zeros(length(x), length(windows))
+            gcor = similar(gcov)
+            @showprogress desc="calculating genomic correlation..." for (i, pair) in enumerate(zip(x,y))
+                for (j, cols) in enumerate(windows)
+                    a, b = _gwas_bv(X, pair[1], cols), _gwas_bv(X, pair[2], cols)
+                    gcov[i,j], gcor[i,j] = cov(a,b), cor(a,b)
+                end
+            end
+            return gcov, gcor
+        end
+    end
+end
+
 """
     GWAS(model,map_file,marker_effects_file...;
          window_size = "1 Mb",sliding_window = false,
@@ -26,7 +139,7 @@ end
 
 run genomic window-based GWAS
 
-* MCMC samples of marker effects are stored in **marker_effects_file** with delimiter ','.
+* MCMC samples of marker effects are stored in **marker_effects_file** as comma-separated text or JWAS binary data.
 * **model** is either the model::MME used in analysis or the genotype cavariate matrix M::Array
 * **map_file** has the (sorted) marker position information with delimiter ','. If the map file is not provided,
   i.e., **map_file**=`false`, a fake map file will be generated with **window_size** markers in each 1 Mb window, and
@@ -63,26 +176,28 @@ function GWAS(mme,map_file,marker_effects_file::AbstractString...;
             error("The format for window_size is \"1 Mb\".")
         end
     end
-    if map_file == false && typeof(window_size) <: Integer
-        println("The map file is not provided. A fake map file is generated with $window_size markers in each 1 Mb window.")
-        nmarkers=length(readdlm(marker_effects_file[1],',',header=true)[2])
-        mapfile = DataFrame(markerID  =1:nmarkers,
-                            chromosome=fill(1,nmarkers),
-                            position  =Int.(floor.(1:(1_000_000/window_size):nmarkers*(1_000_000/window_size))))
-        CSV.write("mapfile.temp",mapfile)
-        map_file, window_size = "mapfile.temp", "1 Mb"
+    X, snpID, individual_ids = _gwas_genotypes(mme, first(marker_effects_file))
+    nmarkers = length(snpID)
+    columns = Dict(id => j for (j,id) in enumerate(snpID))
+    length(columns) == nmarkers || throw(ArgumentError("GWAS requires unique marker IDs."))
+    (X isa Packed2BitBackend ? X.nMarkers : size(X,2)) == nmarkers ||
+        throw(ArgumentError("The genotype matrix and marker IDs have different sizes."))
+    if map_file === false && window_size isa Integer
+        window_size > 0 || throw(ArgumentError("window_size must be positive."))
+        mapfile = DataFrame(markerID=snpID, chromosome=fill("1", nmarkers),
+                            position=[1 + div(j * 1_000_000, window_size) for j in 0:nmarkers-1])
+        window_size = "1 Mb"
+    else
+        mapfile = CSV.read(map_file, DataFrame, header=header, types=Dict(1=>String, 2=>String, 3=>Int64))
+        # Drop map markers removed by QC, then identify each genotype column by ID.
+        mapfile = mapfile[map(id -> haskey(columns, id), mapfile[!,1]), :]
     end
+    mapcols = [columns[id] for id in mapfile[!,1]]
+    length(mapcols) == nmarkers && allunique(mapcols) ||
+        throw(ArgumentError("The map must contain each model marker exactly once."))
+    window_size_bp = Int64(parse(Float64,split(window_size)[1])*1_000_000)
+    window_size_bp > 0 || throw(ArgumentError("window_size must be positive."))
 
-    window_size_bp = map(Int64,parse(Float64,split(window_size)[1])*1_000_000)
-    mapfile = CSV.read(map_file, DataFrame, header = header, types=Dict(1 => String, 2 => String, 3 => Int64)) #the 1st column (markerID) must be string
-    #remove SNPs in mapfile that are not used in Bayesian analysis (e.g., removed in QC)
-    snpID    = mme.M[1].markerID
-    in_snpID = findall(x -> x ∈ snpID, mapfile[:,1])
-    mapfile  = mapfile[in_snpID,:]
-    if length(in_snpID)==0
-        error("Please check the 1st column of the mapfile (i.e., marker ID)")
-    end
-    
     chr     = mapfile[:,2]
     pos     = mapfile[:,3]
 
@@ -95,81 +210,62 @@ function GWAS(mme,map_file,marker_effects_file::AbstractString...;
     window_column_start = Array{Int64,1}()  #101
     window_column_end   = Array{Int64,1}()  #200
 
-    index_start = 1
-    for i in unique(chr)
-      pos_on_chri     = pos[chr.== i] #assume chr and pos are sorted
-      if sliding_window == false
-          nwindow_on_chri = ceil(Int64,pos_on_chri[end]/window_size_bp)
-      else
-          nwindow_on_chri = findfirst(x -> x >= pos_on_chri[end] - window_size_bp, pos_on_chri)
-      end
-
-      for j in 1: nwindow_on_chri
-        if sliding_window == false
-            thisstart = window_size_bp*(j-1)
-        else
-            thisstart = pos_on_chri[j]
+    # Walk each chromosome once. Window endpoints are half-open.
+    first_chr = 1
+    seen_chromosomes = Set{String}()
+    while first_chr <= nmarkers
+        chromosome = chr[first_chr]
+        chromosome in seen_chromosomes && throw(ArgumentError("Chromosomes must be contiguous in the map."))
+        push!(seen_chromosomes, chromosome)
+        last_chr = first_chr
+        while last_chr < nmarkers && chr[last_chr+1] == chromosome
+            last_chr += 1
         end
-        thisend  = thisstart + window_size_bp
-        snps_window = thisstart .<= pos_on_chri .< thisend
-        snps_window_sizej = sum(snps_window)
-        #empty windows exist in non-sliding window; no empty window in sliding windows
-        #empty windows were deleted
-        if snps_window_sizej!=0
-            push!(window_snp_start,pos_on_chri[findfirst(snps_window)])
-            push!(window_snp_end,pos_on_chri[findlast(snps_window)])
-            push!(window_column_start,index_start)
-            push!(window_column_end,index_start+snps_window_sizej-1)
-            push!(window_chr,i)
-            push!(window_pos_start,thisstart)
-            push!(window_pos_end,thisend)
-            push!(window_size_nSNPs,snps_window_sizej)
+        issorted(view(pos, first_chr:last_chr)) ||
+            throw(ArgumentError("GWAS requires a map sorted by position within chromosome."))
+        start = stop = first_chr
+        while start <= last_chr
+            left = sliding_window ? pos[start] : fld(pos[start], window_size_bp) * window_size_bp
+            right = left + window_size_bp
+            while stop <= last_chr && pos[stop] < right
+                stop += 1
+            end
+            push!(window_snp_start,pos[start])
+            push!(window_snp_end,pos[stop-1])
+            push!(window_column_start,start)
+            push!(window_column_end,stop-1)
+            push!(window_chr, chromosome)
+            push!(window_pos_start,left)
+            push!(window_pos_end,right)
+            push!(window_size_nSNPs,stop-start)
+            if sliding_window
+                # The right endpoint is excluded. A marker on that boundary
+                # needs another window. Keep co-located markers together.
+                stop > last_chr && break
+                while start <= last_chr && pos[start] == left
+                    start += 1
+                end
+            else
+                start = stop
+            end
         end
-        if sliding_window == false
-            index_start += snps_window_sizej
-        else
-            index_start += 1
-        end
-      end
+        first_chr = last_chr+1
     end
+    windows = [view(mapcols, a:b) for (a,b) in zip(window_column_start, window_column_end)]
 
     out=[]
     winVarProps_out=[]
     if GWAS == true
         println("Compute the posterior probability of association of the genomic window that explains more than ",threshold," of the total genetic variance.")
         for i in 1:length(marker_effects_file)
-            #using marker effect files
-            output            = readdlm(marker_effects_file[i],',',header=true)[1]
-            nsamples,nMarkers = size(output)
-            nWindows          = length(window_size_nSNPs)
-            winVarProps       = zeros(nsamples,nWindows)
-            winVar            = zeros(nsamples,nWindows)
-            #window_mrk_start ID and window_mrk_end ID are not provided now
-            X = (typeof(mme) <: Array ? mme : mme.M[1].output_genotypes)
-            if local_EBV==true
-                nind     = size(X,1)
-                localEBV = zeros(nind,nWindows)
-            end
-            @showprogress desc="running GWAS..." for i=1:nsamples
-                α = output[i,:]
-                genVar = var(X*α)
-                for winj = 1:length(window_column_start)
-                  wStart = window_column_start[winj]
-                  wEnd   = window_column_end[winj]
-                  BV_winj= X[:,wStart:wEnd]*α[wStart:wEnd]
-                  var_winj = var(BV_winj)
-                  winVar[i,winj]      = var_winj
-                  winVarProps[i,winj] = var_winj/genVar
-                  if local_EBV == true
-                      localEBV[:,winj] += (BV_winj - localEBV[:,winj])/i
-                  end
-                end
-            end
+            nWindows = length(windows)
+            winVar, winVarProps, localEBV = _window_samples(
+                marker_effects_file[i], snpID, X, windows, local_EBV, length(individual_ids))
             writedlm("MCMC_samples_local_genomic_variance"*string(i)*".txt",winVar,',')
             if local_EBV == true
-                df= DataFrame(localEBV)
+                df= DataFrame(localEBV, :auto)
                 rename!(df,Symbol.("w".*string.(1:nWindows)))
-                CSV.write("localEBV"*string(i)*".txt",hcat(DataFrame(ID=mme.output_ID),df))
+                CSV.write("localEBV"*string(i)*".txt",hcat(DataFrame(ID=individual_ids),df))
             end
             winVarProps[isnan.(winVarProps)] .= 0.0 #replace NaN caused by situations no markers are included in the model
             WPPA, prop_genvar = vec(mean(winVarProps .> threshold,dims=1)), vec(mean(winVarProps,dims=1))
@@ -194,35 +290,14 @@ function GWAS(mme,map_file,marker_effects_file::AbstractString...;
                             PPA_t  = cumsum(WPPA[srtIndx]) ./ (1:length(WPPA)))
              push!(out,outi)
              outfile="GWAS_"*replace(string.(marker_effects_file[i]),"/"=>"_")
-             CSV.write(outfile, outi)
+             CSV.write(endswith(outfile, ".jwas") ? outfile * ".txt" : outfile, outi)
              if output_winVarProps
                   push!(winVarProps_out,winVarProps)
              end
         end
     end
     if genetic_correlation == true && length(marker_effects_file) ==2
-            #using marker effect files
-            output1           = readdlm(marker_effects_file[1],',',header=true)[1]
-            output2           = readdlm(marker_effects_file[2],',',header=true)[1]
-            nsamples,nMarkers = size(output1)
-            nWindows          = length(window_size_nSNPs)
-            gcov              = zeros(nsamples,nWindows)
-            gcor              = zeros(nsamples,nWindows)
-            #window_mrk_start ID and window_mrk_end ID are not provided now
-            X = (typeof(mme) <: Array ? mme : mme.M[1].output_genotypes)
-            @showprogress desc="calculating genomic correlation..." for i=1:nsamples
-                α1 = output1[i,:]
-                α2 = output2[i,:]
-                for winj = 1:length(window_column_start)
-                  wStart = window_column_start[winj]
-                  wEnd   = window_column_end[winj]
-                  Xwinj  = X[:,wStart:wEnd]
-                  BV_winj1= Xwinj*α1[wStart:wEnd]
-                  BV_winj2= Xwinj*α2[wStart:wEnd]
-                  gcov[i,winj] = cov(BV_winj1,BV_winj2)
-                  gcor[i,winj] = cor(BV_winj1,BV_winj2)
-                end
-            end
+            gcov, gcor = _window_correlations(marker_effects_file, snpID, X, windows)
             gcov[isnan.(gcov)] .= 0.0
             gcor[isnan.(gcor)] .= 0.0
             writedlm("MCMC_samples_local_genomic_covariance"*".txt",gcov,',')
@@ -243,7 +318,7 @@ function GWAS(mme,map_file,marker_effects_file::AbstractString...;
                             std_cor      = gcorstd)
              push!(out,outi)
              outfile="GWAS_"*replace(string.(marker_effects_file[1]),"/"=>"_")*"_"*replace(string.(marker_effects_file[2]),"/"=>"_")
-             CSV.write(outfile, outi)
+             CSV.write(endswith(outfile, ".jwas") ? outfile * ".txt" : outfile, outi)
     end
     return output_winVarProps ? (Tuple(out),Tuple(winVarProps_out)) : Tuple(out)
 end

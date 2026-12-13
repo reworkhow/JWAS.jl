@@ -128,6 +128,10 @@ println()
             include(joinpath(@__DIR__, "unit", "test_input_validation.jl"))
             include(joinpath(@__DIR__, "unit", "test_mcmc_schedule.jl"))
             include(joinpath(@__DIR__, "unit", "test_marker_traces.jl"))
+            include(joinpath(@__DIR__, "unit", "test_binary_marker_traces.jl"))
+            if get(ENV, "RUN_METAL_TESTS", "false") == "true"
+                include(joinpath(@__DIR__, "unit", "test_binary_marker_metal.jl"))
+            end
             include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
         end
 

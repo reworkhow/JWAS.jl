@@ -8,9 +8,11 @@ function marker_id_bytes(id)
     return Int128(ncodeunits(id)) + 1 + (quoted ? 2 + count(==('"'), id) : 0)
 end
 
-function marker_trace_space(mme, draws, sem)
+function marker_trace_space(mme, draws, sem; format=:text)
     info = mme.MCMCinfo
-    bytes_per_value = info.double_precision ? 26 : 16
+    binary = format === :binary
+    bytes_per_value = binary ? (info.double_precision ? 8 : 4) : (info.double_precision ? 26 : 16)
+    sem_extra = Int128(0)
     header_bytes = row_bytes = parameter_row_bytes = Int128(0)
     for Mi in (mme.M == 0 ? () : mme.M)
         # BayesA is represented as BayesB with fixed pi. Its variance file
@@ -26,17 +28,24 @@ function marker_trace_space(mme, draws, sem)
         if Mi.method == "GBLUP"
             # GBLUP_setup replaces marker IDs with 1:nObs after row alignment.
             nmarkers = length(mme.obsID)
-            header = Int128(nmarkers) * (ndigits(nmarkers) + 1)
+            header = Int128(nmarkers) * (ndigits(nmarkers) + (binary ? 4 : 1))
         else
             nmarkers = Mi.nMarkers
-            header = sum(marker_id_bytes, Mi.markerID)
+            header = binary ? sum(_trace_string_bytes, Mi.markerID) : sum(marker_id_bytes, Mi.markerID)
         end
-        header_bytes += ntraits * header
+        # SEM writes indirect and overall effects as Float64 text with a wider delimiter.
+        sem && (sem_extra += 2 * Int128(ntraits) * (2 * header + Int128(draws) * nmarkers * 27))
+        if binary
+            # The encoding is draw-dependent. A dense record is a safe upper bound.
+            names = info.RRM === false ? Mi.trait_names : string.(1:ntraits)
+            header += TRACE_HEADER_BYTES + _trace_string_bytes(Mi.name)
+            header_bytes += sum(_trace_string_bytes, names)
+            row_bytes += Int128(ntraits) * TRACE_RECORD_BYTES
+        end
+        header_bytes += Int128(ntraits) * header
         row_bytes += Int128(ntraits) * nmarkers * bytes_per_value
     end
-    # SEM writes indirect and overall effects as Float64 with a wider delimiter.
-    extra = sem ? 2 * (2 * header_bytes + draws * div(row_bytes, bytes_per_value) * 27) : Int128(0)
-    return (; row_bytes, header_bytes, parameter_row_bytes, estimated_bytes=header_bytes + draws * row_bytes + extra)
+    return (; row_bytes, header_bytes, parameter_row_bytes, estimated_bytes=header_bytes + draws * row_bytes + sem_extra)
 end
 
 function trace_available_bytes(path)
@@ -56,7 +65,8 @@ function check_marker_trace_space(required, ratio, path; available=trace_availab
     return nothing
 end
 
-function plan_marker_traces(mme, requested, frequency, ratio, sem; disk_options...)
+function plan_marker_traces(mme, requested, frequency, ratio, sem; format=:text, disk_options...)
+    format in (:text, :binary) || throw(ArgumentError("marker_trace_format must be :text or :binary."))
     info = mme.MCMCinfo
     frequency > 0 || throw(ArgumentError("marker_trace_frequency must be positive."))
     0 <= ratio <= 1 || throw(ArgumentError("disk_guard_ratio must be between 0 and 1."))
@@ -69,7 +79,7 @@ function plan_marker_traces(mme, requested, frequency, ratio, sem; disk_options.
     passes = info.chain_length - info.burnin
     draws = enabled ? div(passes, frequency) : 0
     enabled && draws == 0 && throw(ArgumentError("marker_trace_frequency leaves no marker-effect draws. Reduce it or set output_marker_effect_samples=false."))
-    space = marker_trace_space(mme, draws, sem)
+    space = marker_trace_space(mme, draws, sem; format)
     estimated_bytes = space.estimated_bytes
     parameter_frequency = info.output_samples_frequency
     parameter_bytes = div(passes, parameter_frequency) * space.parameter_row_bytes
@@ -81,7 +91,7 @@ function plan_marker_traces(mme, requested, frequency, ratio, sem; disk_options.
     if parameter_bytes >= MARKER_TRACE_WARNING_BYTES
         @warn "Per-marker variance or pi samples alone may use $(format_bytes_human(parameter_bytes)). These files follow output_samples_frequency even when marker-effect traces are disabled."
     end
-    return (; frequency, draws, ratio, space..., parameter_frequency, parameter_bytes)
+    return (; frequency, draws, ratio, format, buffer=UInt8[], space..., parameter_frequency, parameter_bytes)
 end
 
 # Check each stream on the first write after setup, then at least once every
@@ -112,7 +122,12 @@ function output_marker_trace!(mme, outfile, iter)
     for Mi in mme.M
         names = info.RRM === false ? Mi.trait_names : string.(mme.lhsVec)
         for (trait, name) in enumerate(names)
-            writedlm(outfile["marker_effects_" * Mi.name * "_" * name], Mi.α[trait]', ',')
+            io = outfile["marker_effects_" * Mi.name * "_" * name]
+            if plan.format === :binary
+                _write_marker_draw(io, Mi.α[trait], iter, plan.buffer)
+            else
+                writedlm(io, Mi.α[trait]', ',')
+            end
         end
     end
     return nothing

@@ -2,6 +2,15 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Add optional lossless binary marker-effect traces with automatic per-draw
+  encoding, streaming and selected reads, text export and direct GWAS support.
+  Set `marker_trace_format=:binary` to enable them. Text remains the default.
+- Match window markers by ID and support window GWAS on packed genotypes.
+- Correct sliding windows that used markers from the preceding chromosome
+  and keep markers at exact window boundaries in both text and binary GWAS.
+
 ## v3.2.1 — 2026-12-12
 
 - Warn and continue without prompting when marker-effect traces are estimated
