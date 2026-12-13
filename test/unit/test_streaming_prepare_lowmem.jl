@@ -14,6 +14,30 @@ function write_lowmem_genotype_file(path::AbstractString)
     end
 end
 
+@testset "Packed transpose handles partial marker groups and observation bytes" begin
+    nobs, nmarkers = 7, 19
+    calls = [UInt8(mod(i * j + fld(i + j, 3) + fld(j, 4), 4)) for i in 1:nobs, j in 1:nmarkers]
+    rowmajor = UInt8[
+        sum(calls[i, j] << (2 * (j - start)) for j in start:min(start + 3, nmarkers))
+        for i in 1:nobs for start in 1:4:nmarkers
+    ]
+    expected = UInt8[
+        sum(calls[i, j] << (2 * (i - start)) for i in start:min(start + 3, nobs))
+        for j in 1:nmarkers for start in 1:4:nobs
+    ]
+
+    mktempdir() do dir
+        input = joinpath(dir, "rows.jgb2")
+        write(input, rowmajor)
+        @test_throws ArgumentError JWAS._transpose_packed_marker_groups!(input, joinpath(dir, "invalid"), nobs, nmarkers, 7)
+        for group_markers in (8, nmarkers)
+            output = joinpath(dir, "markers_$(group_markers).jgb2")
+            JWAS._transpose_packed_marker_groups!(input, output, nobs, nmarkers, group_markers)
+            @test read(output) == expected
+        end
+    end
+end
+
 @testset "Streaming low-memory prepare behavior" begin
     mktempdir() do tmpdir
         cd(tmpdir) do
@@ -63,6 +87,88 @@ end
                 for j in 1:stream.nMarkers
                     JWAS.decode_marker!(marker_buf, stream.stream_backend, j)
                     @test dot(marker_buf, marker_buf) ≈ stream.stream_backend.xpRinvx[j] atol=1e-5
+                end
+            end
+
+            @testset "Prechecked hard calls preserve IDs, packed data, and statistics" begin
+                obs_ids = ["animal_5", "animal_1", "animal_4", "animal_9", "animal_2"]
+                marker_ids = ["rs7", "rs20", "static", "rs2", "rare", "rs3", "rs100"]
+                rows = [
+                    "$(obs_ids[1]);0;1;0;2.0;0;0;7",
+                    "$(obs_ids[2]);1e0;0;0;1;0;2;0",
+                    "$(obs_ids[3]);2; 1 ;0;2;0;0.0;1",
+                    "$(obs_ids[4]);0;7;0;0;1;1;2",
+                    "$(obs_ids[5]);1;2;0;1;0;2;0",
+                ]
+                header = join(["ID"; marker_ids], ';')
+                write("prechecked.csv", join([header; rows], "\r\n"))
+                calls = Float32[
+                    0 1 0 2 0 0 7
+                    1 0 0 1 0 2 0
+                    2 1 0 2 0 0 1
+                    0 7 0 0 1 1 2
+                    1 2 0 1 0 2 0
+                ]
+                options = (separator=';', quality_control=false, MAF=0.3, missing_value=7.0)
+                lowmem_prefix = prepare_streaming_genotypes("prechecked.csv";
+                    output_prefix="prechecked_lowmem", conversion_mode=:lowmem, options...)
+                dense_prefix = prepare_streaming_genotypes("prechecked.csv";
+                    output_prefix="prechecked_dense", conversion_mode=:dense, options...)
+                lowmem = get_genotypes(lowmem_prefix, 1.0; storage=:stream)
+                dense = get_genotypes(dense_prefix, 1.0; storage=:stream)
+
+                try
+                    @test lowmem.obsID == dense.obsID == obs_ids
+                    @test lowmem.markerID == dense.markerID == marker_ids
+                    @test (lowmem.nObs, lowmem.nMarkers) == size(calls)
+                    @test lowmem.stream_backend.selected_marker_indices == collect(1:length(marker_ids))
+                    @test read(lowmem.stream_backend.data_path) == read(dense.stream_backend.data_path)
+
+                    marker_index = Dict(id => i for (i, id) in enumerate(marker_ids))
+                    decoded = zeros(Float32, length(obs_ids))
+                    backend = lowmem.stream_backend
+                    for (packed_index, id) in enumerate(backend.markerID)
+                        raw = calls[:, marker_index[id]]
+                        observed = filter(!=(7f0), raw)
+                        μ = sum(observed) / length(observed)
+                        expected = [call == 7f0 ? 0f0 : call - μ for call in raw]
+                        JWAS.decode_marker!(decoded, backend, packed_index)
+                        @test decoded ≈ expected atol=1e-6
+                        @test backend.marker_means[packed_index] ≈ μ atol=1e-6
+                        @test backend.allele_freq[packed_index] ≈ μ / 2 atol=1e-6
+                        @test backend.xpRinvx[packed_index] ≈ dot(expected, expected) atol=1e-5
+                    end
+                finally
+                    JWAS.close_streaming_backend!(lowmem.stream_backend)
+                    JWAS.close_streaming_backend!(dense.stream_backend)
+                end
+            end
+
+            @testset "Headerless input honors the missing code before hard calls" begin
+                write("headerless.csv", "a9;1;0\na1;2;1\na5;2;2")
+                prefix = prepare_streaming_genotypes("headerless.csv";
+                    header=false, separator=';', quality_control=false, center=false, missing_value=1)
+                genotypes = get_genotypes(prefix, 1.0; storage=:stream)
+                try
+                    @test genotypes.obsID == ["a9", "a1", "a5"]
+                    @test genotypes.markerID == ["1", "2"]
+                    decoded = zeros(Float32, 3)
+                    JWAS.decode_marker!(decoded, genotypes.stream_backend, 1)
+                    @test decoded == Float32[2, 2, 2]
+                    @test genotypes.stream_backend.packed_buffer[1] & 0x03 == 0x03
+                finally
+                    JWAS.close_streaming_backend!(genotypes.stream_backend)
+                end
+            end
+
+            @testset "Invalid prechecked input publishes no files" begin
+                for (label, row) in [("short", "a2,1"), ("long", "a2,1,2,0"), ("dosage", "a2,1,0.5")]
+                    input = "invalid_$(label).csv"
+                    prefix = "invalid_$(label)_out"
+                    write(input, "ID,m1,m2\na1,0,2\n$row\n")
+                    @test_throws ErrorException prepare_streaming_genotypes(input;
+                        output_prefix=prefix, conversion_mode=:lowmem, quality_control=false)
+                    @test !any(name -> startswith(name, prefix * "."), readdir())
                 end
             end
 

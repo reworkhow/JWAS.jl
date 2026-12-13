@@ -48,6 +48,10 @@ This step reads the text file and writes a packed backend. It runs once, before 
 
 For large data, prefer `:lowmem`/`:auto` with appropriate `tmpdir`.
 
+For 0/1/2 hard calls that have already passed QC, set
+`conversion_mode=:lowmem, quality_control=false`. JWAS keeps every SNP and
+computes the statistics it needs for centering while it packs the calls.
+
 Both conversion modes write the data and metadata together in a new directory.
 The last step publishes `prefix.meta` in one atomic rename. Use the returned
 `prefix` to open the current dataset. Its directory contains the packed calls

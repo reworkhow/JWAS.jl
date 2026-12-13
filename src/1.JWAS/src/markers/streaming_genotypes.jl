@@ -92,7 +92,12 @@ end
         error("Empty genotype value is not supported in storage=:stream MVP.")
     end
 
-    parsed = tryparse(Float32, token_stripped)
+    first_byte = codeunit(token_stripped, 1)
+    parsed = if ncodeunits(token_stripped) == 1 && 0x30 <= first_byte <= 0x32
+        Float32(first_byte - 0x30)
+    else
+        tryparse(Float32, token_stripped)
+    end
     if parsed === nothing
         error("Non-numeric genotype value '$token_stripped' is not supported in storage=:stream MVP.")
     end
@@ -105,6 +110,14 @@ end
         return (value, false)
     end
     error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
+end
+
+@inline function _pack_genotype!(packed_row, marker, value, is_missing)
+    code = is_missing ? UInt8(3) : UInt8(value)
+    byte_index = ((marker - 1) >>> 2) + 1
+    shift = ((marker - 1) & 0x03) << 1
+    packed_row[byte_index] |= code << shift
+    return nothing
 end
 
 function _read_first_line(path::AbstractString)
@@ -192,7 +205,9 @@ function _scan_streaming_stats!(file::AbstractString,
                                 quality_control::Bool,
                                 maf::Real,
                                 center::Bool,
-                                obsid_stage_path::AbstractString)
+                                obsid_stage_path::AbstractString;
+                                packed_io::Union{Nothing,IO}=nothing,
+                                expected_nobs::Union{Nothing,Int}=nothing)
     missing_value32 = Float32(missing_value)
     maf32 = Float32(maf)
 
@@ -204,9 +219,9 @@ function _scan_streaming_stats!(file::AbstractString,
     marker_means = zeros(Float32, nmarkers)
     allele_freq = zeros(Float32, nmarkers)
     xp_all = zeros(Float32, nmarkers)
+    packed_row = packed_io === nothing ? UInt8[] : zeros(UInt8, cld(nmarkers, 4))
 
-    nobs = 0
-    open(obsid_stage_path, "w") do obs_io
+    nobs = open(obsid_stage_path, "w") do obs_io
         open(file, "r") do io
             if header
                 if eof(io)
@@ -215,8 +230,15 @@ function _scan_streaming_stats!(file::AbstractString,
                 readline(io) # skip header line
             end
 
+            rows_seen = 0
             for line in eachline(io)
-                nobs += 1
+                rows_seen += 1
+                if expected_nobs !== nothing && rows_seen > expected_nobs
+                    error("Number of rows increased after the disk preflight (expected $expected_nobs).")
+                end
+                if packed_io !== nothing
+                    fill!(packed_row, 0x00)
+                end
                 token_iter = eachsplit(chomp(line), separator; keepempty=true)
                 first_state = iterate(token_iter)
                 first_state === nothing && error("Encountered an empty genotype row.")
@@ -230,7 +252,7 @@ function _scan_streaming_stats!(file::AbstractString,
                     token, state = next_state
                     j += 1
                     if j > nmarkers
-                        error("Row $nobs has more marker columns than expected ($nmarkers).")
+                        error("Row $rows_seen has more marker columns than expected ($nmarkers).")
                     end
                     value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
                     if is_missing
@@ -240,14 +262,24 @@ function _scan_streaming_stats!(file::AbstractString,
                         sums[j] += value
                         sumsq[j] += value * value
                     end
+                    if packed_io !== nothing
+                        _pack_genotype!(packed_row, j, value, is_missing)
+                    end
                 end
                 if j != nmarkers
-                    error("Row $nobs has $j marker columns but expected $nmarkers.")
+                    error("Row $rows_seen has $j marker columns but expected $nmarkers.")
+                end
+                if packed_io !== nothing
+                    write(packed_io, packed_row)
                 end
             end
+            return rows_seen
         end
     end
 
+    if expected_nobs !== nothing && nobs != expected_nobs
+        error("Number of rows changed after the disk preflight ($nobs vs expected $expected_nobs).")
+    end
     if nobs == 0
         error("Genotype data is empty.")
     end
@@ -343,10 +375,7 @@ function _write_row_major_spool!(file::AbstractString,
                     pos = selected_map[j]
                     if pos > 0
                         value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
-                        code = is_missing ? UInt8(3) : UInt8(round(Int, value))
-                        byte_idx = ((pos - 1) >>> 2) + 1
-                        shift = ((pos - 1) & 0x03) << 1
-                        packed_row[byte_idx] |= code << shift
+                        _pack_genotype!(packed_row, pos, value, is_missing)
                     end
                 end
                 if j != nmarkers_all
@@ -364,6 +393,73 @@ function _write_row_major_spool!(file::AbstractString,
     return row_stride
 end
 
+function _transpose_packed_marker_groups!(rowmajor_path::AbstractString,
+                                          markermajor_path::AbstractString,
+                                          nobs::Int,
+                                          nmarkers::Int,
+                                          group_markers::Int)
+    row_stride = cld(nmarkers, 4)
+    marker_stride = cld(nobs, 4)
+    (0 < group_markers <= nmarkers && (group_markers == nmarkers || group_markers % 4 == 0)) ||
+        throw(ArgumentError("Marker groups must start on a packed byte boundary."))
+    group_row_stride = cld(group_markers, 4)
+    input_tile_bytes = 1 << 20
+    rows_per_tile = clamp(4 * fld(input_tile_bytes, 4 * group_row_stride), 4, 1024)
+    raw_rows = Matrix{UInt8}(undef, group_row_stride, rows_per_tile)
+    marker_group = Matrix{UInt8}(undef, marker_stride, group_markers)
+
+    open(rowmajor_path, "r") do in_io
+        open(markermajor_path, "w") do out_io
+            @showprogress desc="transposing packed marker groups ..." for marker_start in 1:group_markers:nmarkers
+                markers_this_group = min(group_markers, nmarkers - marker_start + 1)
+                group_row_bytes = cld(markers_this_group, 4)
+                row_byte_offset = (marker_start - 1) >>> 2
+
+                for row_start in 1:rows_per_tile:nobs
+                    rows_this_tile = min(rows_per_tile, nobs - row_start + 1)
+                    if group_row_bytes == row_stride
+                        read!(in_io, view(raw_rows, :, 1:rows_this_tile))
+                    else
+                        for local_row in 1:rows_this_tile
+                            row_offset = Int64(row_start + local_row - 2) * row_stride
+                            seek(in_io, row_offset + row_byte_offset)
+                            read!(in_io, view(raw_rows, 1:group_row_bytes, local_row))
+                        end
+                    end
+
+                    first_marker_byte = (row_start - 1) >>> 2
+                    full_bytes, remaining_rows = divrem(rows_this_tile, 4)
+                    @inbounds for marker in 1:markers_this_group
+                        row_byte = ((marker - 1) >>> 2) + 1
+                        shift = ((marker - 1) & 0x03) << 1
+                        for packed_byte in 1:full_bytes
+                            r = (packed_byte - 1) * 4 + 1
+                            code1 = (raw_rows[row_byte, r] >> shift) & 0x03
+                            code2 = (raw_rows[row_byte, r + 1] >> shift) & 0x03
+                            code3 = (raw_rows[row_byte, r + 2] >> shift) & 0x03
+                            code4 = (raw_rows[row_byte, r + 3] >> shift) & 0x03
+                            marker_group[first_marker_byte + packed_byte, marker] =
+                                code1 | (code2 << 2) | (code3 << 4) | (code4 << 6)
+                        end
+                        if remaining_rows > 0
+                            tail = 0x00
+                            for i in 1:remaining_rows
+                                code = (raw_rows[row_byte, 4 * full_bytes + i] >> shift) & 0x03
+                                tail |= code << (2 * (i - 1))
+                            end
+                            marker_group[first_marker_byte + full_bytes + 1, marker] = tail
+                        end
+                    end
+                end
+
+                write(out_io, view(marker_group, :, 1:markers_this_group)) == marker_stride * markers_this_group ||
+                    error("Short write for packed markers starting at $marker_start.")
+            end
+        end
+    end
+    return nothing
+end
+
 function _transpose_row_major_to_marker_major!(rowmajor_path::AbstractString,
                                                markermajor_path::AbstractString,
                                                nobs::Int,
@@ -378,6 +474,23 @@ function _transpose_row_major_to_marker_major!(rowmajor_path::AbstractString,
     row_tile = min(row_tile, 4096)
     row_tile -= row_tile % 4
     row_tile = max(row_tile, 4)
+
+    # Read each group from byte-aligned row segments, then write contiguous markers.
+    # Prefer the existing sequential spool read for narrow segments or few row tiles.
+    group_bytes = 128 * (1 << 20)
+    group_capacity = 4 * fld(min(fld(group_bytes, marker_stride), 1 << 20), 4)
+    if group_capacity >= 4096 && row_tile < nobs
+        n_groups = cld(nmarkers, group_capacity)
+        # Balance the groups so a narrow final group does not require a full pass of tiny reads.
+        group_markers = min(nmarkers, 4 * cld(cld(nmarkers, n_groups), 4))
+        group_reads = Int128(nobs) * cld(nmarkers, group_markers)
+        row_tile_writes = Int128(nmarkers) * cld(nobs, row_tile)
+        if group_markers >= 4096 && 4 * group_reads <= row_tile_writes
+            _transpose_packed_marker_groups!(rowmajor_path, markermajor_path, nobs, nmarkers, group_markers)
+            return marker_stride
+        end
+    end
+
     max_row_tile_bytes = row_tile * row_stride
     max_row_tile_packed_bytes = cld(row_tile, 4)
 
@@ -566,19 +679,8 @@ function _publish_packed_generation!(build!, prefix; replace_manifest=_replace_p
 end
 
 function _count_genotype_rows(file::AbstractString, header::Bool)
-    nobs = 0
-    open(file, "r") do io
-        if header
-            if eof(io)
-                error("Genotype data is empty.")
-            end
-            readline(io)
-        end
-        for _ in eachline(io)
-            nobs += 1
-        end
-    end
-    if nobs == 0
+    nobs = countlines(file) - Int(header)
+    if nobs <= 0
         error("Genotype data is empty.")
     end
     return nobs
@@ -746,7 +848,8 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
                                               cleanup_temp::Bool,
                                               disk_guard_ratio::Float64,
                                               marker_ids_all::Vector{String},
-                                              nmarkers_all::Int)
+                                              nmarkers_all::Int,
+                                              nobs_hint::Int=0)
     output_dir = dirname(prefix_abs)
     temp_root = tmpdir === nothing ? dirname(output_dir) : abspath(string(tmpdir))
     mkpath(temp_root)
@@ -755,10 +858,25 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
     stage_rowmajor_path = joinpath(stage_dir, "rowmajor.stage.jgb2")
 
     try
-        # Stage A: scan file, collect per-marker stats, and stream obs IDs.
-        stats = _scan_streaming_stats!(file, separator, header, nmarkers_all, marker_ids_all,
-                                       missing_value, quality_control, MAF, center,
-                                       stage_obs_path)
+        if quality_control
+            stats = _scan_streaming_stats!(file, separator, header, nmarkers_all, marker_ids_all,
+                                           missing_value, true, MAF, center, stage_obs_path)
+        else
+            # Every marker is retained, so stats and packed rows can be written together.
+            expected_nobs = nobs_hint > 0 ? nobs_hint : _count_genotype_rows(file, header)
+            output_payload_bytes = Int128(nmarkers_all) * cld(expected_nobs, 4)
+            spool_bytes = Int128(expected_nobs) * cld(nmarkers_all, 4)
+            marker_text_bytes = sum(id -> ncodeunits(id) + 1, marker_ids_all)
+            sidecar_bytes = Int128(marker_text_bytes) + 16 * Int128(nmarkers_all) + 8192
+            _check_streaming_disk_guard!(output_dir, stage_dir,
+                                         output_payload_bytes + sidecar_bytes, spool_bytes,
+                                         disk_guard_ratio)
+            stats = open(stage_rowmajor_path, "w") do packed_io
+                _scan_streaming_stats!(file, separator, header, nmarkers_all, marker_ids_all,
+                                       missing_value, false, MAF, center, stage_obs_path;
+                                       packed_io, expected_nobs)
+            end
+        end
         nObs = stats.nObs
         selected = stats.selected
         markerID = stats.markerID
@@ -777,19 +895,19 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
         obs_text_bytes = filesize(stage_obs_path)
         sidecar_bytes = Int128(marker_text_bytes + obs_text_bytes + 8192) + Int128(16) * Int128(nMarkers)
         required_output_bytes = Int128(nMarkers) * Int128(stride_bytes) + sidecar_bytes
-        required_temp_bytes = Int128(nObs) * Int128(cld(nMarkers, 4))
+        required_temp_bytes = quality_control ? Int128(nObs) * cld(nMarkers, 4) : Int128(0)
         _check_streaming_disk_guard!(output_dir, stage_dir, required_output_bytes, required_temp_bytes, disk_guard_ratio)
 
-        selected_map = zeros(Int32, nmarkers_all)
-        @inbounds for (k, j) in enumerate(selected)
-            selected_map[j] = Int32(k)
+        if quality_control
+            selected_map = zeros(Int32, nmarkers_all)
+            @inbounds for (k, j) in enumerate(selected)
+                selected_map[j] = Int32(k)
+            end
+            _write_row_major_spool!(file, separator, header, nmarkers_all, selected_map, nMarkers, nObs,
+                                    missing_value, stage_rowmajor_path)
         end
 
-        # Stage B: second pass writes row-major packed spool for retained markers.
-        _write_row_major_spool!(file, separator, header, nmarkers_all, selected_map, nMarkers, nObs,
-                                missing_value, stage_rowmajor_path)
-
-        # Stage C: out-of-core transpose from row-major spool to marker-major backend payload.
+        # Both paths feed the same staged marker-major generation.
         _transpose_row_major_to_marker_major!(stage_rowmajor_path, prefix_abs * ".jgb2", nObs, nMarkers)
 
         cp(stage_obs_path, prefix_abs * ".obsid.txt")
@@ -875,7 +993,8 @@ function prepare_streaming_genotypes(file::AbstractString;
         if selected_mode == :dense
             _prepare_streaming_genotypes_dense!(file, staged; options...)
         else
-            _prepare_streaming_genotypes_lowmem!(file, staged; options..., tmpdir, cleanup_temp)
+            _prepare_streaming_genotypes_lowmem!(file, staged; options..., tmpdir, cleanup_temp,
+                                                   nobs_hint=nobs_for_decision)
         end
     end
 

@@ -84,6 +84,17 @@ Conversion notes:
 - In low-memory mode, conversion performs a staged write path with temporary row-major spool + transpose.
 - Temporary disk can approach one extra packed payload in low-memory mode; for very large `N, P`, place `tmpdir` on a high-capacity filesystem.
 
+For a CSV of hard calls that has already passed QC, use `quality_control=false`
+with `conversion_mode=:lowmem`. The converter counts rows for the disk check,
+then packs the calls and computes marker means and sums of squares in a single
+parse. All SNPs stay in their original order. Keep `center=true` if the input
+contains raw 0/1/2 calls and the analysis calls for centered genotypes.
+
+For 50,000 individuals and 1 million SNPs, the `.jgb2` payload is **12.5 GB**
+and the temporary spool is another **12.5 GB**. Allow space for both, the
+metadata sidecars, and the original CSV if it is on the same filesystem. JWAS
+decodes one SNP at a time for sampling.
+
 ### How to use `conversion_mode`
 
 Use one of these patterns:
