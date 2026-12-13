@@ -2,6 +2,32 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.2.0 — 2026-12-12
+
+### Sampling and model validation
+
+- Correct the single-trait BayesL local-scale conditional. BayesL now samples
+  local scales even when the global variance is fixed. Rerun affected analyses.
+- Correct Metal Gram products for tall genotype tiles and refresh missing
+  phenotypes after multi-trait location updates.
+- Check genomic terms across trait equations, select a compatible BayesC
+  sampler for the specified inclusion states, and validate annotated two-trait
+  BayesC probabilities and state labels.
+- Validate covariance inputs at the selected precision and require proper
+  priors with finite means for estimated variance components.
+
+### Packed genotypes and MCMC output
+
+- Publish each packed dataset in a single manifest swap and verify SHA-256
+  checksums when loading it. Legacy datasets remain readable.
+- Check marker norms and Gram diagonals on CPU and Metal. Choose a new
+  `packed_gram_cache` path to rebuild an older cache once.
+- Reject schedules that retain no draws. Report effective passes, retained
+  draws and trace size estimates in `output["MCMC metadata"]`.
+- Set `marker_trace_frequency` independently of the posterior summary interval.
+  Marker-effect traces estimated at 1 GiB or more require explicit opt-in.
+  The default disk budget for marker traces is 80% of available space.
+
 ## 2026-11-18
 
 ### BayesC no-copy revision
