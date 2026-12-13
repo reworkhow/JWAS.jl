@@ -122,16 +122,31 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
     else
         error("Annotated multi-trait BayesC requires Pi=0.0 or a joint Pi dictionary.")
     end
+    # The three probits model any effect, sharing given an effect, and trait 1
+    # given a single-trait effect. The last split is unused if both singles
+    # have zero mass, so start its intercept at zero.
+    _, p10, p01, p11 = start_row
+    single = p10 + p01
+    active = single + p11
+    branches = (active, p11 / active, iszero(single) ? 0.5 : p10 / single)
     design_matrix = genotypei.annotations.design_matrix
     coeffs = zeros(Float64, size(design_matrix, 2), 3)
+    intercepts = view(coeffs, 1:1, :)
+    coeffs[1, :] .= quantile.(Normal(), clamp.(branches, eps(Float64), 1 - eps(Float64)))
+
+    # All slopes start at zero. Reconstruct the common row just once using
+    # the sampler's probability bounds, including at exact zero or one.
+    initial_pi = Matrix{Float64}(undef, 1, 4)
+    rebuild_bayesc_mt_tree_priors!(initial_pi, intercepts)
     genotypei.annotations = MarkerAnnotations(
         design_matrix;
         nsteps=3,
         nclasses=4,
         coefficients=coeffs,
-        snp_pi=repeat(reshape(start_row, 1, :), genotypei.nMarkers, 1),
+        snp_pi=repeat(initial_pi, genotypei.nMarkers, 1),
     )
-    genotypei.π = annotated_bayesc_mt_pi_dict(start_row)
+    genotypei.annotations.mu .= intercepts
+    genotypei.π = annotated_bayesc_mt_pi_dict(vec(initial_pi))
     return nothing
 end
 

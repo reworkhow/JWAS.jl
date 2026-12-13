@@ -364,15 +364,17 @@ function bayesc_mt_tree_step_indicators(deltaArray::AbstractVector)
     return (z1, z2, z3), active
 end
 
-function rebuild_bayesc_mt_tree_priors!(ann)
-    probs = clamp.(cdf.(Normal(), ann.mu), eps(Float64), 1 - eps(Float64))
-    p1 = probs[:, 1]
-    p2 = probs[:, 2]
-    p3 = probs[:, 3]
-    ann.snp_pi[:, 1] .= 1 .- p1
-    ann.snp_pi[:, 2] .= p1 .* (1 .- p2) .* p3
-    ann.snp_pi[:, 3] .= p1 .* (1 .- p2) .* (1 .- p3)
-    ann.snp_pi[:, 4] .= p1 .* p2
+rebuild_bayesc_mt_tree_priors!(ann) = rebuild_bayesc_mt_tree_priors!(ann.snp_pi, ann.mu)
+
+function rebuild_bayesc_mt_tree_priors!(snp_pi, mu)
+    probs = clamp.(cdf.(Normal(), mu), eps(Float64), 1 - eps(Float64))
+    p1 = view(probs, :, 1)
+    p2 = view(probs, :, 2)
+    p3 = view(probs, :, 3)
+    snp_pi[:, 1] .= 1 .- p1
+    snp_pi[:, 2] .= p1 .* (1 .- p2) .* p3
+    snp_pi[:, 3] .= p1 .* (1 .- p2) .* (1 .- p3)
+    snp_pi[:, 4] .= p1 .* p2
     return nothing
 end
 

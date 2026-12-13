@@ -524,10 +524,45 @@ end
         @test ann.nclasses == 4
         @test size(ann.coefficients) == (size(annotations, 2) + 1, 3)
         @test size(ann.snp_pi) == (model.M[1].nMarkers, 4)
-        @test all(ann.coefficients .== 0.0)
-        @test all(ann.mu .== 0.0)
+        @test ann.coefficients[1, :] ≈ quantile.(Normal(), [0.55, 0.20 / 0.55, 0.20 / 0.35])
+        @test all(iszero, ann.coefficients[2:end, :])
+        @test ann.mu ≈ ann.design_matrix * ann.coefficients
         @test ann.snp_pi == repeat(ann.snp_pi[1:1, :], model.M[1].nMarkers, 1)
         @test ann.snp_pi[1, :] ≈ [0.45, 0.20, 0.15, 0.20] atol=1e-12 rtol=1e-12
+    end
+
+    @testset "two-trait BayesC starts from one coherent probit state" begin
+        target = [0.94, 0.03, 0.02, 0.01]
+        annotations = reshape([0., 1., 1., 0., 0.5], 5, 1)
+        phenotypes_mt = DataFrame(ID=copy(phenotypes.ID), y1=copy(phenotypes.y1),
+                                  y2=Float32.(coalesce.(phenotypes.y1, 0.0)))
+        for pi in (JWAS.annotated_bayesc_mt_pi_dict(target), 0.0), blocks in (false, [1, 3])
+            global annotated_mt_probit = get_genotypes(
+                genofile, [1.0 0.0; 0.0 1.0]; separator=',', method="BayesC",
+                quality_control=false, annotations, Pi=pi, estimate_variance=false)
+            model = build_model("y1 = intercept + annotated_mt_probit; y2 = intercept + annotated_mt_probit",
+                                [1.0 0.0; 0.0 1.0]; estimate_variance=false)
+            term = only(model.M)
+            ann = term.annotations
+            expected = pi isa AbstractDict ? target : [0., 0., 0., 1.]
+            @test all(isfinite, ann.coefficients)
+            @test all(iszero, ann.coefficients[2:end, :])
+            @test ann.mu == ann.design_matrix * ann.coefficients
+            if pi isa AbstractDict
+                @test cdf.(Normal(), ann.coefficients[1, :]) ≈ [0.06, 1/6, 0.6]
+            else
+                @test iszero(ann.coefficients[1, 3])
+            end
+            @test all(>(0), ann.snp_pi)
+            @test all(row -> isapprox(row, expected; atol=1e-14), eachrow(ann.snp_pi))
+            @test JWAS.annotated_bayesc_mt_row_from_dict(term.π) == ann.snp_pi[1, :]
+            initial = copy(ann.snp_pi)
+            JWAS.rebuild_bayesc_mt_tree_priors!(ann)
+            @test initial == ann.snp_pi
+            @test isnothing(multitrait_bayesc_annotation_error(model, phenotypes_mt; fast_blocks=blocks))
+            @test all(isfinite, ann.coefficients)
+            @test all(isfinite, ann.snp_pi)
+        end
     end
 
     @testset "validates the original annotated two-trait BayesC Pi at model setup" begin
@@ -540,9 +575,9 @@ end
             return only(model.M).annotations.snp_pi[1, :]
         end
 
-        @test build_joint_prior(Dict([1, 1] => 1)) == [0, 0, 0, 1]
+        @test build_joint_prior(Dict([1, 1] => 1)) ≈ [0, 0, 0, 1] atol=1e-14
         @test build_joint_prior(Dict([1, 1] => 0.125f0, [0, 1] => 0.25f0,
-                                     [1, 0] => 0.0f0, [0, 0] => 0.625f0)) == [0.625, 0, 0.25, 0.125]
+                                     [1, 0] => 0.0f0, [0, 0] => 0.625f0)) ≈ [0.625, 0, 0.25, 0.125] atol=1e-14
 
         @test_throws r"Pi state" build_joint_prior(Dict([0.6, 0.0] => 0.25, [1.0, 1.0] => 0.75))
         for state in ([0.4, 0.0], [1], [0, 0, 1], [-0.0, 1.0], [NaN, 1.0], [1.0, Inf],

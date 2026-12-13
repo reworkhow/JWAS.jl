@@ -85,8 +85,9 @@ from:
 - `Pi(01) = 0`
 - `Pi(11) = 1`
 
-So the startup row is `[0, 0, 0, 1]` in the fixed state order
-`00, 10, 01, 11`.
+The default target is `[0, 0, 0, 1]` in the fixed state order
+`00, 10, 01, 11`. JWAS represents this to floating-point precision so that
+the probit intercepts stay finite.
 
 When you supply a joint `Pi` dictionary, `build_model` checks these conditions.
 
@@ -214,8 +215,14 @@ same fixed order used throughout JWAS:
 
 ## Practical Notes
 
-- The multi-trait annotation model is fit after the first marker sweep, so the
-  annotation coefficients start at zero.
+- All annotation slopes start at zero. The three intercepts are inverse normal
+  quantiles of the probabilities of any effect, both traits given an effect,
+  and trait 1 given exactly one effect. For `[0.94, 0.03, 0.02, 0.01]`, these
+  probabilities are `0.06`, `1/6`, and `0.60`. The first marker sweep and the
+  annotation model start from the same probabilities.
+- JWAS bounds each conditional probability between `eps(Float64)` and
+  `1 - eps(Float64)`. When neither single-trait pattern has any mass,
+  the unused third split starts at 0.5.
 - The startup `Pi` is only the initial prior. After the first annotation update,
   JWAS learns marker-specific joint priors from the data and the annotations.
 - If you want the old one-trait annotated BayesC behavior, use the single-trait
