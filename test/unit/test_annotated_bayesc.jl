@@ -1135,61 +1135,119 @@ end
     end
 end
 
-@testset "Annotated BayesC streaming run" begin
-    annotations = [
-        0.0 1.0
-        1.0 0.0
-        1.0 1.0
-        0.0 0.0
-        0.5 0.5
-    ]
+if get(ENV, "RUN_METAL_TESTS", "false") == "true"
+    using Metal
+    Metal.functional() || error("RUN_METAL_TESTS requires a functional Metal device.")
+end
 
+function normalize_annotation_test_marker(id)
+    key = strip(c -> isspace(c) || c == '"' || c == '\'', string(id))
+    return occursin(r"^[+-]?\d+(?:\.0+)?$", key) ? string(parse(Int, first(split(key, '.')))) : key
+end
+
+function join_annotated_backend_markers(left, right, expected)
+    left, right = copy(left), copy(right)
+    for markers in (left, right)
+        markers.Marker_ID = normalize_annotation_test_marker.(markers.Marker_ID)
+        @test nrow(markers) == length(expected)
+        @test allunique(markers.Marker_ID)
+        @test Set(markers.Marker_ID) == Set(expected)
+    end
+    joined = innerjoin(left, right; on=:Marker_ID, makeunique=true, validate=(true, true))
+    @test nrow(joined) == length(expected)
+    @test Set(joined.Marker_ID) == Set(expected)
+    for marker in expected[[1, cld(length(expected), 2), end]]
+        row = only(eachrow(filter(:Marker_ID => ==(marker), joined)))
+        @test row.Estimate == only(left.Estimate[left.Marker_ID .== marker])
+        @test row.Estimate_1 == only(right.Estimate[right.Marker_ID .== marker])
+    end
+    return joined
+end
+
+@testset "Annotated BayesC across dense and packed backends" begin
     mktempdir() do tmpdir
-        cd(tmpdir) do
-            open("annotated_stream.csv", "w") do io
-                println(io, "ID,m1,m2,m3,m4,m5")
-                println(io, "a1,0,1,2,0,1")
-                println(io, "a2,1,0,1,2,0")
-                println(io, "a3,2,1,0,1,2")
-                println(io, "a4,0,2,1,0,1")
-                println(io, "a5,1,1,2,2,0")
-                println(io, "a6,2,0,0,1,2")
+        rng = MersenneTwister(20261209)
+        n, p = 17, 11
+        balanced = [fill(0, 8); 1; fill(2, 8)]
+        calls = hcat([shuffle(rng, balanced) for _ in 1:p]...)
+        calls[:, 2] = calls[:, 1]
+        calls[:, 4] .= 1 # QC must retain annotation and marker alignment after a drop.
+        calls[findfirst(==(1), calls[:, end]), end] = 9
+        ids = ["animal$i" for i in 1:n]
+        marker_ids = ["snp8", "200", "snp2", "fixed", "-7", "snp6", "2", "snp5", "snp10", "snp1", "snp7"]
+        selected = [1:3; 5:p]
+        expected = marker_ids[selected]
+        genotype_file = joinpath(tmpdir, "genotypes.csv")
+        open(genotype_file, "w") do io
+            println(io, join(["ID"; marker_ids], ','))
+            for i in 1:n
+                println(io, ids[i], ',', join(view(calls, i, :), ','))
             end
-            local prefix = JWAS.prepare_streaming_genotypes(
-                "annotated_stream.csv";
-                separator=',',
-                header=true,
-                quality_control=false,
-                center=true,
-            )
-            global annotated_stream = get_genotypes(
-                prefix, 1.0;
-                method="BayesC",
-                storage=:stream,
-                annotations=annotations,
-            )
-            local phenotypes_stream = DataFrame(
-                ID=copy(annotated_stream.obsID),
-                y1=Float32[1.1, -0.3, 0.8, -0.9, 0.5, -0.1],
-            )
-            local model = build_model("y1 = intercept + annotated_stream", 1.0)
-            local output = runMCMC(
-                model,
-                phenotypes_stream,
-                chain_length=30,
-                burnin=10,
-                output_samples_frequency=10,
-                printout_frequency=31,
-                outputEBV=false,
-                output_heritability=false,
-                seed=2026,
-                memory_guard=:off,
-            )
+        end
+        prefix = prepare_streaming_genotypes(genotype_file; output_prefix=joinpath(tmpdir, "packed"), MAF=0.0)
+        y = 0.4f0 .* calls[:, 1] .- 0.3f0 .* calls[:, 5] .+ 0.2f0 .* randn(rng, Float32, n)
+        phenotypes = DataFrame(ID=ids, y=y)
+        annotations = hcat(isodd.(1:p), cos.(1:p))
+        start_pi = collect(range(0.3, 0.65; length=length(expected)))
+        compute_backends = get(ENV, "RUN_METAL_TESTS", "false") == "true" ? (:cpu, :metal) : (:cpu,)
+        chain_length, burnin, frequency = 24, 4, 2
 
-            @test model.M[1].π isa AbstractVector
-            @test length(model.M[1].π) == model.M[1].nMarkers
-            @test haskey(output, "annotation coefficients annotated_stream")
-            @test nrow(output["annotation coefficients annotated_stream"]) == size(annotations, 2) + 1
+        function fit(storage, compute, fast_blocks, seed, folder)
+            source = storage == :stream ? prefix : genotype_file
+            global annotated_backend_genotypes = get_genotypes(
+                source, 0.04; method="BayesC", storage, annotations, Pi=start_pi,
+                G_is_marker_variance=true, estimate_variance=false, MAF=0.0)
+            geno = annotated_backend_genotypes
+            try
+                model = build_model("y = intercept + annotated_backend_genotypes", 0.8; estimate_variance=false)
+                output = runMCMC(
+                    model, copy(phenotypes); seed, fast_blocks, packed_compute=compute, packed_block_size=4,
+                    chain_length, burnin, output_samples_frequency=frequency, output_folder=folder,
+                    outputEBV=false, output_heritability=false, output_marker_effect_samples=false,
+                    printout_model_info=false)
+                @test countlines(joinpath(folder, "MCMC_samples_residual_variance.txt")) - 1 ==
+                    (chain_length - burnin) ÷ frequency
+                @test geno.markerID == expected
+                @test geno.annotations.design_matrix[:, 2:end] == annotations[selected, :]
+                @test length(geno.π) == length(expected)
+                @test all(pi -> 0 < pi < 1, geno.π)
+                @test geno.π != start_pi
+                @test maximum(geno.π) - minimum(geno.π) > 1e-5
+                @test all(isfinite, geno.annotations.coefficients)
+                @test isfinite(geno.annotations.variance) && geno.annotations.variance > 0
+                coefficients = output["annotation coefficients annotated_backend_genotypes"]
+                @test coefficients.Annotation == ["Intercept", "Annotation_1", "Annotation_2"]
+                @test all(isfinite, coefficients.Estimate) && all(isfinite, coefficients.SD)
+                @test any(!iszero, coefficients.Estimate[2:end])
+                markers = output["marker effects annotated_backend_genotypes"]
+                pi_by_marker = Dict(zip(normalize_annotation_test_marker.(geno.markerID), geno.π))
+                markers.Final_Pi = [pi_by_marker[normalize_annotation_test_marker(id)] for id in markers.Marker_ID]
+                return (; markers, coefficients)
+            finally
+                if storage == :stream
+                    JWAS.close_streaming_backend!(geno.stream_backend)
+                end
+                global annotated_backend_genotypes = nothing
+            end
+        end
+
+        for (schedule, blocks) in (("ordinary", false), ("fast", [1, 4, 8])), seed in (73, 314)
+            @testset "$schedule, seed=$seed" begin
+                dense = fit(:dense, :cpu, blocks, seed, joinpath(tmpdir, "dense-$schedule-$seed"))
+                for compute in compute_backends
+                    @testset "packed $compute" begin
+                        packed = fit(:stream, compute, blocks, seed, joinpath(tmpdir, "$compute-$schedule-$seed"))
+                        joined = join_annotated_backend_markers(dense.markers, packed.markers, expected)
+                        @test all(isfinite, joined.Estimate)
+                        @test all(isfinite, joined.SD)
+                        @test joined.Estimate ≈ joined.Estimate_1 atol=5e-5 rtol=1e-4
+                        @test joined.SD ≈ joined.SD_1 atol=5e-5 rtol=1e-4
+                        @test joined.Model_Frequency ≈ joined.Model_Frequency_1 atol=1e-6
+                        @test dense.coefficients.Estimate ≈ packed.coefficients.Estimate atol=5e-5 rtol=1e-4
+                        @test joined.Final_Pi ≈ joined.Final_Pi_1 atol=5e-5 rtol=1e-4
+                    end
+                end
+            end
         end
     end
 end

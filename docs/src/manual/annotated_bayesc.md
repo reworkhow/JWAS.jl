@@ -141,8 +141,8 @@ output = runMCMC(
 )
 ```
 
-This path is still limited to the **single-trait** annotated BayesC model.
-It uses the same annotation-driven `π_j` updates, but samples marker effects through the block BayesC path.
+This example fits the **single-trait** model. See [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md) for two-trait block configurations.
+The block sampler retains the annotation-driven `π_j` updates.
 JWAS rescales the outer `chain_length` in block mode, so the nominal `chain_length` should be chosen large enough that the effective post-scaling chain is still longer than `burnin`.
 You can also provide explicit block starts, for example `fast_blocks=[1, 501, 975]`.
 With the default `independent_blocks=false`, this is the exact sequential block sweep.
@@ -194,19 +194,21 @@ output = runMCMC(
     output_samples_frequency=10,
     outputEBV=false,
     output_heritability=false,
-    memory_guard=:off,
 )
 ```
 
-Streaming keeps the same single-trait annotation logic, but it still inherits the current streaming MVP constraints:
+For this single-trait example, packed BayesC requires the following settings.
+For two traits, see [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md).
 
-- single trait only
-- BayesC only
-- `fast_blocks=false`
 - unit residual weights only
 - `double_precision=false`
 - phenotype IDs must exactly match genotype IDs in the same order
 - annotated streaming requires a backend prepared by the current `prepare_streaming_genotypes` so raw-marker mapping metadata is available
+
+For packed CPU fast blocks, set `fast_blocks=true` and leave `packed_compute=:cpu`.
+Apple GPU users can load Metal and set `packed_compute=:metal` for either ordinary sweeps or fast blocks.
+For packed fast blocks, `packed_gram_cache` can name a reusable cache file for the same packed input and block layout.
+JWAS updates the annotation model on the CPU after each ordinary sweep or outer fast-block pass.
 
 For more on the streaming backend, see [Streaming Genotype Walkthrough](streaming_genotype_walkthrough.md).
 
