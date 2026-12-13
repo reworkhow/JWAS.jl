@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.2.1 — 2026-12-12
+
+- Warn and continue without prompting when marker-effect traces are estimated
+  at 1 GiB or more. Exceeding the disk budget still stops the fit with an error.
+
 ## v3.2.0 — 2026-12-12
 
 ### Sampling and model validation

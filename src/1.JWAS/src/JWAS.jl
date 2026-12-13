@@ -143,7 +143,7 @@ end
     * `marker_trace_frequency` independently sets the interval in post-burn-in passes between
       marker-effect samples. It defaults to `output_samples_frequency`. SEM requires matching intervals.
       Set `output_marker_effect_samples=false` to keep marker summaries without writing effect traces.
-      By default, traces estimated at 1 GiB or more require an explicit `output_marker_effect_samples=true`.
+      Marker-effect traces estimated at 1 GiB or more trigger a warning. JWAS continues without prompting.
       Before fitting and during sampling, the remaining marker traces, including per-SNP variance
       and pi samples, must fit within `disk_guard_ratio` (default 0.80) of available output disk space.
       Other files, including marker variances, pi and breeding values, follow `output_samples_frequency`.

@@ -100,8 +100,20 @@ using JWAS, DataFrames, Test, Random
     info = (; chain_length=2_000_000, output_samples_frequency=1, burnin=0, RRM=false, double_precision=false,
               output_folder=joinpath(tempdir(), "unused"))
     model = (; M=[term], MCMCinfo=info)
-    @test_throws r"output_marker_effect_samples=true" JWAS.plan_marker_traces(model, nothing, 1, 0.8, false)
-    @test_throws r"disk budget" JWAS.plan_marker_traces(model, true, 1, 0.0, false)
+    for requested in (nothing, true)
+        plan = @test_logs (:warn, r"Marker-effect traces.*2000000 draws") JWAS.plan_marker_traces(
+            model, requested, 1, 0.8, false; available=2_000_000_000)
+        @test plan.draws == info.chain_length
+        @test_throws r"disk budget" JWAS.plan_marker_traces(
+            model, requested, 1, 0.8, false; available=1_500_000_000)
+    end
+    # Two 16-byte headers plus 32 bytes per draw put this estimate at exactly 1 GiB.
+    boundary = (; M=[merge(term, (; nMarkers=1, markerID=[repeat("x", 15)]))],
+                 MCMCinfo=merge(info, (; chain_length=2^25 - 1)))
+    exact = @test_logs (:warn, r"Marker-effect traces") JWAS.plan_marker_traces(
+        boundary, nothing, 1, 0.8, false; available=2^31)
+    @test exact.estimated_bytes == 2^30
+    @test_logs JWAS.plan_marker_traces(boundary, nothing, 2, 0.8, false; available=2^31)
     @test JWAS.plan_marker_traces(model, false, 1, 0.0, false).estimated_bytes == 0
     @test JWAS.marker_trace_space(model, 1_000, false).row_bytes == 640
 

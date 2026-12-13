@@ -365,14 +365,18 @@ Set `output_marker_effect_samples=false` to skip marker-effect traces and
 keep the same posterior summaries. SEM requires paired marker and structural
 coefficient draws, so it requires marker traces with matching intervals.
 
-Marker-effect traces estimated at 1 GiB or more require
-`output_marker_effect_samples=true`. JWAS budgets 16 bytes per Float32 value
+When estimated marker-effect traces reach 1 GiB, JWAS logs a warning and
+continues without prompting or changing the sampling schedule. In a Slurm
+batch job, look for the warning in `slurm-<jobid>.out` or the file selected
+with `#SBATCH --error` if you redirect standard error.
+
+JWAS budgets 16 bytes per Float32 value
 or 26 per Float64 value including separators, plus marker headers. Actual
 file size varies. JWAS checks free space before creating the output folder,
-again after workspace setup and periodically while writing. Even with
-explicit opt-in, estimated remaining marker traces must fit within
-`disk_guard_ratio` of available space on the output disk (default 80%).
-A failed runtime check stops the fit and can leave partial sample files.
+again after workspace setup and periodically while writing. If estimated
+remaining marker traces exceed `disk_guard_ratio` of available space on the
+output disk (default 80%), JWAS stops with an error. A failed runtime check
+can leave partial sample files.
 
 BayesA and BayesB also write per-marker variances. Single-trait BayesC with
 annotations writes per-marker probabilities. These samples follow
