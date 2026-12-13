@@ -147,10 +147,14 @@ end
 # removed, so `"m1"` and `m1` give the same ID (issue #204). The field count is
 # kept, including empty fields.
 function _csv_split_record(record::AbstractString, separator)
-    sep = _separator_char(separator)
+    # A separator may be more than one character (`"||"`, `", "`), as the
+    # `eachsplit(..., separator)` this replaces allowed.
+    sep = string(separator)
+    isempty(sep) && error("separator must not be empty.")
     fields = String[]
     buf = IOBuffer()
     in_quotes = false
+    at_field_start = true
     i = firstindex(record)
     last_index = lastindex(record)
     while i <= last_index
@@ -167,13 +171,25 @@ function _csv_split_record(record::AbstractString, separator)
             else
                 print(buf, ch)
             end
-        elseif ch == '"'
-            in_quotes = true
-        elseif ch == sep
-            push!(fields, String(take!(buf)))
-        else
-            print(buf, ch)
+            i = nextind(record, i)
+            continue
         end
+        if ch == '"' && at_field_start
+            # A quote opens a quoted field only at the start of a field; a quote
+            # inside an unquoted id is part of that id.
+            in_quotes = true
+            at_field_start = false
+            i = nextind(record, i)
+            continue
+        end
+        if startswith(SubString(record, i), sep)
+            push!(fields, String(take!(buf)))
+            at_field_start = true
+            i = nextind(record, i, length(sep))
+            continue
+        end
+        print(buf, ch)
+        at_field_start = false
         i = nextind(record, i)
     end
     push!(fields, String(take!(buf)))

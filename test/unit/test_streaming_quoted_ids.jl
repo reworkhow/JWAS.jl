@@ -95,3 +95,15 @@ end
         end
     end
 end
+
+# Review on #212: a quote opens a quoted field only at the start of a field, and
+# multi-character separators must keep splitting as `eachsplit(..., separator)` did.
+@testset "a quote inside a field stays literal (review)" begin
+    @test JWAS._csv_split_record("id,m\"1\",m2", ',') == ["id", "m\"1\"", "m2"]
+    @test JWAS._csv_split_record("id,m\"1,m2", ',') == ["id", "m\"1", "m2"]
+end
+
+@testset "multi-character separators still split (review)" begin
+    @test JWAS._csv_split_record("id||m1||m2", "||") == ["id", "m1", "m2"]
+    @test JWAS._csv_split_record("id, m1, m2", ", ") == ["id", "m1", "m2"]
+end
