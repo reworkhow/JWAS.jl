@@ -69,6 +69,7 @@ println()
     # ========================================================================
     @testset "Unit Tests" begin
         include(joinpath(@__DIR__, "unit", "test_bayesc_shared_memory.jl"))
+        include(joinpath(@__DIR__, "unit", "test_model_genotype_isolation.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_residual_modes.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_no_copy_regressions.jl"))
         include(joinpath(@__DIR__, "unit", "test_inferred_run_precision.jl"))

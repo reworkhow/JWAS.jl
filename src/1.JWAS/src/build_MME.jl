@@ -15,6 +15,29 @@ function mkDict(a::Vector{T}) where T <: Any
     return d, level_names
 end
 
+# A genotype loaded by get_genotypes is a reusable input. Start from its
+# configuration, never from another model's row selections or sampler buffers.
+function model_genotype_term(source::Genotypes, name, traits)
+    term = Genotypes(copy(source.obsID), copy(source.markerID), source.nObs, source.nMarkers,
+                     source.alleleFreq, source.sum2pq, source.centered, source.genotypes, source.isGRM)
+    term.name = name
+    term.ntraits = length(traits)
+    term.trait_names = string.(traits)
+    term.storage_mode = source.storage_mode
+    term.method = source.method
+    term.multi_trait_sampler = source.multi_trait_sampler
+    term.genetic_variance = deepcopy(source.genetic_variance)
+    term.G = deepcopy(source.G)
+    term.estimatePi = source.estimatePi
+    term.α = copy(source.α)
+    term.π = deepcopy(source.π)
+    term.annotation_start_pi = deepcopy(source.annotation_start_pi)
+    # The finalizer constructs new annotation state using the read-only design.
+    term.annotations = source.annotations
+    finalize_marker_annotation_setup!(term)
+    return term
+end
+
 """
     build_model(model_equations::AbstractString,R=false; df::AbstractFloat=4.0, estimate_variance=true)
 
@@ -25,6 +48,10 @@ end
   to be covariates (continuous) or random using functions `set_covariate()` or `set_random()`.
 * Include each genotype term in every trait equation of a multi-trait model. Non-genotype terms
   may differ between trait equations.
+* Each build has its own priors and sampler state. The original genotype matrix and
+  annotation design are shared as read-only inputs. Inspect fitted terms through
+  `model.M` or use the results returned by `runMCMC`. For packed input, `close(model)`
+  releases its independent reader when you are done with the model.
 * The argument `estimate_variance` indicates whether to estimate the residual variance; `estimate_variance=true` is the default.
 * Estimated variances require finite `df > 2` for a single trait or a diagonal constraint,
   and `df > 1` for a joint covariance. Fixed values must remain positive definite
@@ -99,7 +126,8 @@ function build_model(model_equations::AbstractString,
         push!(get!(Set{Int}, genotype_equations, term_symbol), term.iModel)
       end
     end
-    for term_symbol in unique(genotype_symbols)
+    unique!(genotype_symbols)
+    for term_symbol in genotype_symbols
       equations = genotype_equations[term_symbol]
       if length(equations) != nModels
         missing_traits = join((lhsVec[i] for i in 1:nModels if i ∉ equations), ", ")
@@ -107,16 +135,10 @@ function build_model(model_equations::AbstractString,
       end
     end
 
-    genotypes = []
-    for term_symbol in genotype_symbols
-      genotypei = getfield(Main, term_symbol)
-      genotypei.name = string(term_symbol)
-      genotypei.name ∈ map(x -> x.name, genotypes) && continue
-      genotypei.ntraits = nModels
-      genotypei.trait_names = string.(lhsVec)
-      # get_genotypes stores the annotation inputs. The annotation state that
-      # depends on the number of traits is finalized here.
-      finalize_marker_annotation_setup!(genotypei)
+    genotypes = Genotypes[]
+    sources = [getfield(Main, symbol) for symbol in genotype_symbols]
+    for (term_symbol, source) in zip(genotype_symbols, sources)
+      genotypei = model_genotype_term(source, string(term_symbol), lhsVec)
       if genotypei.multi_trait_sampler == :II
         genotypei.method == "BayesC" || error("multi_trait_sampler overrides are supported for BayesC only.")
         nModels > 1 || error("multi_trait_sampler overrides require multi-trait BayesC.")
@@ -160,6 +182,18 @@ function build_model(model_equations::AbstractString,
     end
   end
 
+  # Open readers only after validation. A later failure must not leak a handle
+  # or close the source reader.
+  try
+      for (term, source) in zip(genotypes, sources)
+          if term.storage_mode === :stream
+              term.stream_backend = independent_packed_reader(source.stream_backend)
+          end
+      end
+  catch
+      close(mme)
+      rethrow()
+  end
   return mme
 end
 

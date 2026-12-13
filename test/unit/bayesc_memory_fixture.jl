@@ -33,6 +33,7 @@ function bayesc_memory_case(;traits=1,sampler=:I,precision=Float32,mode="ordinar
     equation=traits==1 ? "y1 = intercept + FARM + LITTER + bayesc_memory_genotypes" :
         "y1 = intercept + FARM + LITTER + bayesc_memory_genotypes\ny2 = intercept + FARM + LITTER + bayesc_memory_genotypes"
     model=build_model(equation,R)
+    g=only(model.M)
     set_random(model,"LITTER",traits==1 ? 0.5 : [0.5 0.1;0.1 0.5])
     prediction_rows=prediction_all ? (1:n) : (t+1:n)
     outputEBV(model,ids[prediction_rows])

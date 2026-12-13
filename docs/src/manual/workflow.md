@@ -269,6 +269,39 @@ model=build_model(model_equation,R) #R is optional
 
 - link to documentation for [`build_model`](@ref)
 
+### Reusing genotypes for independent chains
+
+Load the panel once and build a distinct model for each chain. Apply the same
+covariates and random-effect specifications to each model. Use separate output
+folders and seeds.
+
+```julia
+geno = get_genotypes("genotypes.csv", 1.0, method="BayesC", Pi=0.95)
+m1 = build_model("y = intercept + geno", 1.0)
+m2 = build_model("y = intercept + geno", 1.0)
+out1 = runMCMC(m1, phenotypes, seed=41, output_folder="chain_1")
+out2 = runMCMC(m2, phenotypes, seed=72, output_folder="chain_2")
+```
+
+The loaded `geno` retains its input settings. Read posterior summaries from
+`out1["marker effects geno"]` or `out2["marker effects geno"]`. For the final
+sampled effects of the first chain, inspect `only(m1.M).α`. Code that previously
+inspected `geno.α` after fitting should use the fitted model.
+
+Each model owns its priors, marker effects, annotation coefficients, training
+row selections and summaries. Treat the shared genotype matrix and annotation
+design as read-only after loading. Training row alignment or precision conversion
+may still require a separate matrix. Packed models open independent readers on
+the same data file. You can call `close(m1)`, `close(m2)` and `close(geno)` as
+each is no longer needed. Closing a packed model leaves the other readers open.
+
+For custom marker starts, use `get_genotypes(starting_value=...)` and supply
+all retained markers for the first trait, then all for the second, and so on.
+Set non-marker starts separately with `runMCMC(starting_value=...)` in the
+order given by `JWAS.getNames(model)` after the equations are initialized.
+JWAS checks that the values are finite after conversion to sampler precision.
+A nonzero marker start requires an initial state that allows that effect.
+
 ---
 The model equation for a 3-trait analysis is defined on the first 3 lines.
 * The effects fitted in the model for trait `y1` are the intercept, `x1`, `x3`, direct genetic effects (`ID`), maternal genetic effects (`dam`), and molecular marker effects (`genotypes`).

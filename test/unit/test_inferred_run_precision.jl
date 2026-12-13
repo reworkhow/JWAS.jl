@@ -129,9 +129,13 @@ end
             @test inferred_precision_small_run(model, ph, joinpath(tmpdir, "stream")) isa AbstractDict
             @test model.MCMCinfo.double_precision === false
             @test eltype(model.sol) === Float32
-            @test all(a -> eltype(a) === Float32, inferred_stream.α)
+            @test all(a -> eltype(a) === Float32, only(model.M).α)
+            @test inferred_stream.α === false
+            @test only(model.M).stream_backend !== backend
             @test inferred_stream.genotypes === parent
             @test inferred_stream.stream_backend === backend
+            close(model)
+            close(inferred_stream)
         end
     end
 end

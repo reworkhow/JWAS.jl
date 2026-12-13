@@ -38,6 +38,7 @@ end
 function fit_case(label, path, gram_cache, outer_passes, pi, seed; ssd_device=nothing)
     global geno = get_genotypes(path, 1.0; storage=:stream, method="BayesC", Pi=pi, estimatePi=false)
     backend = geno.stream_backend
+    model = nothing
     try
         n, p = backend.nObs, backend.nMarkers
         width = isqrt(n)
@@ -54,6 +55,8 @@ function fit_case(label, path, gram_cache, outer_passes, pi, seed; ssd_device=no
         end
         phenotypes = DataFrame(ID=geno.obsID, y=response)
         model = build_model("y = intercept + geno", 1.0)
+        # F_NOCACHE applies to a file descriptor. The model has its own reader.
+        ssd_device === nothing || use_uncached_io(only(model.M).stream_backend)
         is_metal = BENCHMARK_COMPUTE === :metal
         workspace_bytes = if is_metal
             extension = Base.get_extension(JWAS, :JWASMetalExt)
@@ -113,10 +116,11 @@ function fit_case(label, path, gram_cache, outer_passes, pi, seed; ssd_device=no
             " gpu_peak_bytes=", gpu_peak[], " gpu_baseline_bytes=", gpu_baseline,
             " gpu_samples=", samples[], " workspace_bytes=", workspace_bytes,
             " cache_bytes=", gram_cache === nothing ? 0 : filesize(gram_cache),
-            " disk_mib=", disk_mib, " mean_active=", sum(geno.meanDelta[1]))
+            " disk_mib=", disk_mib, " mean_active=", sum(only(model.M).meanDelta[1]))
         flush(stdout)
     finally
-        JWAS.close_streaming_backend!(backend)
+        model === nothing || close(model)
+        close(geno)
         global geno = nothing
     end
     return nothing

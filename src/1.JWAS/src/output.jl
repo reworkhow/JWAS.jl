@@ -42,8 +42,9 @@ function prediction_setup(model)
             bold=false,color=:green)
         end
         for i in prediction_equation
-            term_symbol = Symbol(split(i,":")[end])
-            if !(haskey(model.modelTermDict,i) || (isdefined(Main,term_symbol) && typeof(getfield(Main,term_symbol)) == Genotypes))
+            term_name = last(split(i, ":"))
+            is_genotype = model.M != 0 && any(term -> term.name == term_name, model.M)
+            if !(haskey(model.modelTermDict,i) || is_genotype)
                 error("Terms $i in the prediction equation is not found.")
             end
         end

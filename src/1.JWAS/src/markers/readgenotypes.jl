@@ -133,20 +133,20 @@ function build_marker_annotations(annotations, method, Pi)
     if method == "BayesR"
         # BayesR knows its ordered four-class annotation structure at genotype
         # loading time, so its nested annotation state can be allocated here.
-        π = bayesr_default_pi(Pi)
-        bayesr_annotation_probabilities(π)
-        coeffs = zeros(Float64, size(design_matrix, 2), 3)
-        snp_pi = repeat(reshape(π, 1, :), size(design_matrix, 1), 1)
-        return MarkerAnnotations(design_matrix;
-                                 nsteps=3,
-                                 nclasses=4,
-                                 coefficients=coeffs,
-                                 snp_pi=snp_pi)
+        return bayesr_single_trait_annotations(design_matrix, Pi)
     end
     # BayesC annotations intentionally stay generic here. Single-trait BayesC
     # uses a binary annotation model, while multi-trait BayesC must defer
     # its nested joint-state setup until build_model knows ntraits.
     return MarkerAnnotations(design_matrix)
+end
+
+function bayesr_single_trait_annotations(design_matrix, Pi)
+    π = bayesr_default_pi(Pi)
+    bayesr_annotation_probabilities(π)
+    coeffs = zeros(Float64, size(design_matrix, 2), 3)
+    snp_pi = repeat(reshape(π, 1, :), size(design_matrix, 1), 1)
+    return MarkerAnnotations(design_matrix; nsteps=3, nclasses=4, coefficients=coeffs, snp_pi)
 end
 
 function normalize_annotation_estimatePi(annotation_matrix, estimatePi, method)

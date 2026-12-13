@@ -1197,9 +1197,9 @@ end
             global annotated_backend_genotypes = get_genotypes(
                 source, 0.04; method="BayesC", storage, annotations, Pi=start_pi,
                 G_is_marker_variance=true, estimate_variance=false, MAF=0.0)
-            geno = annotated_backend_genotypes
             try
                 model = build_model("y = intercept + annotated_backend_genotypes", 0.8; estimate_variance=false)
+                geno = only(model.M)
                 output = runMCMC(
                     model, copy(phenotypes); seed, fast_blocks, packed_compute=compute, packed_block_size=4,
                     chain_length, burnin, output_samples_frequency=frequency, output_folder=folder,
@@ -1225,7 +1225,7 @@ end
                 return (; markers, coefficients)
             finally
                 if storage == :stream
-                    JWAS.close_streaming_backend!(geno.stream_backend)
+                    JWAS.close_streaming_backend!(annotated_backend_genotypes.stream_backend)
                 end
                 global annotated_backend_genotypes = nothing
             end

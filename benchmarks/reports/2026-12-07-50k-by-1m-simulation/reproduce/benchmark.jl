@@ -115,7 +115,7 @@ function fit_case(label, prefix, folder, passes, pi, seed, limit, cache)
                 " run_seconds=", elapsed, " maxrss_bytes=", Sys.maxrss(),
                 " gpu_baseline_bytes=", gpu_baseline, " gpu_peak_bytes=", gpu_peak[],
                 " gpu_samples=", gpu_samples[], " samples=", passes,
-                " mean_active=", sum(geno.meanDelta[1]),
+                " mean_active=", sum(only(model.M).meanDelta[1]),
                 " output_bytes=", sum(filesize, readdir(folder; join=true)))
         flush(stdout)
     finally

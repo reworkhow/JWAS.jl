@@ -6,7 +6,7 @@ function bayesc_revision_fixture(; storage_type=Float32)
         quality_control=false, double_precision=(storage_type === Float64))
     model = build_model("y = intercept + bayesc_revision_genotypes", 1.0)
     phenotypes = DataFrame(ID=string.(bayesc_revision_genotypes.obsID), y=sin.(1:size(X, 1)))
-    (; X, genotypes=bayesc_revision_genotypes, model, phenotypes)
+    (; X, genotypes=only(model.M), model, phenotypes)
 end
 
 function bayesc_revision_run(fixture; kwargs...)

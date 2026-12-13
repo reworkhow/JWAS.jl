@@ -33,6 +33,42 @@ function close_streaming_backend!(backend::Packed2BitBackend)
     return nothing
 end
 
+function Base.close(term::Genotypes)
+    term.stream_backend === false || close_streaming_backend!(term.stream_backend)
+    return nothing
+end
+
+function Base.close(model::MME)
+    model.M == 0 || foreach(close, model.M)
+    return nothing
+end
+
+# Share the validated metadata, but give each model a separate file position
+# and decoding buffer. Never follow a replaced manifest to a different panel.
+function independent_packed_reader(source::Packed2BitBackend)
+    isopen(source.io) || throw(ArgumentError("Packed genotype input is closed. Reload it with get_genotypes."))
+    io = try
+        open(source.data_path, "r")
+    catch err
+        err isa SystemError && !isfile(source.data_path) || rethrow()
+        throw(ArgumentError("Packed genotype file is no longer available. Reload it with get_genotypes."))
+    end
+    try
+        info = stat(io)
+        samefile(info, stat(source.io)) && info.size == Int128(source.nMarkers) * source.stride_bytes ||
+            throw(ArgumentError("Packed genotype data changed. Reload it with get_genotypes."))
+        reader = Packed2BitBackend(
+            source.prefix, source.data_path, io, source.nObs, source.nMarkers, source.nMarkersAll,
+            source.stride_bytes, source.centered, source.marker_means, source.xpRinvx,
+            source.allele_freq, source.sum2pq, source.obsID, source.markerID,
+            source.selected_marker_indices, source.has_raw_marker_mapping, similar(source.packed_buffer))
+        return finalizer(close_streaming_backend!, reader)
+    catch
+        close(io)
+        rethrow()
+    end
+end
+
 function _write_f32_vector(path::AbstractString, values::AbstractVector{Float32})
     open(path, "w") do io
         write(io, values)

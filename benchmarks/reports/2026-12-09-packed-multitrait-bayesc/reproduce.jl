@@ -116,7 +116,7 @@ function fit(root, route, seed, folder, cache; warmup=false)
             outputEBV=false, output_heritability=false, seed, memory_guard=:error,
             memory_guard_ratio=0.25, printout_model_info=false, printout_frequency=passes+1)
         @assert model.MCMCinfo.chain_length == passes
-        @assert term.annotations.nsteps == 3
+        @assert only(model.M).annotations.nsteps == 3
         effects = result["marker effects benchmark_mt_genotypes"]
         @assert nrow(effects) == 2 * markers && all(isfinite, effects.Estimate)
         coefficients = result["annotation coefficients benchmark_mt_genotypes"]

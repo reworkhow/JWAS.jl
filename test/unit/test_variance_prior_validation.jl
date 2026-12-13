@@ -119,11 +119,11 @@ using JWAS, DataFrames, LinearAlgebra, Test
                         outputEBV=false, output_heritability=false, output_marker_effect_samples=false,
                         double_precision=true, printout_model_info=false)
                 if estimate
-                    @test prior_rrm.G.df == 3.5
-                    @test prior_rrm.G.scale == 0.5 * covariance
+                    @test only(model.M).G.df == 3.5
+                    @test only(model.M).G.scale == 0.5 * covariance
                 else
                     @test model.R.val == 1.0
-                    @test prior_rrm.G.val == covariance
+                    @test only(model.M).G.val == covariance
                 end
             end
         end

@@ -56,9 +56,7 @@ annotation structure:
 - multi-trait BayesR uses a 7-step tree over active patterns and BayesR
   magnitude classes
 
-Single-trait BayesR already has its ordered 4-class annotation structure at
-genotype loading time, so this finalizer only rebuilds BayesR annotations for
-the multi-trait case.
+Single-trait BayesR also needs its own copy of the ordered four-class state.
 """
 function finalize_marker_annotation_setup!(genotypei::Genotypes)
     if genotypei.annotations === false
@@ -71,8 +69,13 @@ function finalize_marker_annotation_setup!(genotypei::Genotypes)
         elseif genotypei.ntraits > 1
             initialize_bayesc_mt_annotations!(genotypei)
         end
-    elseif genotypei.method == "BayesR" && genotypei.ntraits > 1
-        initialize_bayesr_mt_annotations!(genotypei)
+    elseif genotypei.method == "BayesR"
+        if genotypei.ntraits == 1
+            genotypei.annotations = bayesr_single_trait_annotations(
+                genotypei.annotations.design_matrix, genotypei.annotation_start_pi)
+        else
+            initialize_bayesr_mt_annotations!(genotypei)
+        end
     end
     return nothing
 end

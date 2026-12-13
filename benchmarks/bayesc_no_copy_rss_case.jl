@@ -81,6 +81,7 @@ output = runMCMC(model, phenotypes;
     printout_frequency=outer + 1)
 mcmc_seconds = (time_ns() - started) / 1e9
 rss_after_mcmc = Sys.maxrss()
+g = only(model.M)
 storage = JWAS.genotype_storage_report(g)
 model_aliases_caller = X !== nothing &&
     (Base.mightalias(g.genotypes, X) || Base.mightalias(g.output_genotypes, X))

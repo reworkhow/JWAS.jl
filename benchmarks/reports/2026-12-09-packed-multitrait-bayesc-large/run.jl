@@ -155,7 +155,7 @@ function run_fit(root, route, seed; warmup=false)
             memory_guard_ratio=rss_limit(route)/Sys.total_memory(),
             shared_genotypes=dense, printout_model_info=false, printout_frequency=passes+1)
         @assert model.MCMCinfo.chain_length == passes
-        @assert term.annotations.nsteps == 3
+        @assert only(model.M).annotations.nsteps == 3
         if dense
             storage = JWAS.genotype_storage_report(only(model.M))
             @assert storage.backing_matrix_count == 1

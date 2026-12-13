@@ -188,7 +188,9 @@ mutable struct MarkerAnnotations
                                nclasses::Integer=2,
                                coefficients=nothing,
                                snp_pi=nothing)
-        matrix = Matrix{Float64}(design_matrix)
+        # get_genotypes has already assembled the design with an intercept.
+        # It is read-only across chains, unlike the latent variables below.
+        matrix = convert(Matrix{Float64}, design_matrix)
         nrows, ncols = size(matrix)
         coeffs = coefficients === nothing ? (nsteps == 1 ? zeros(Float64, ncols) : zeros(Float64, ncols, nsteps)) : coefficients
         mean_coeffs = zero(coeffs)

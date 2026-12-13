@@ -81,7 +81,11 @@ using Test, JWAS, DataFrames, CSV, JWAS.Datasets
                 "y1 = intercept + age + validation_geno_one + validation_geno_two; " *
                 "y2 = intercept + litter + validation_geno_two + validation_geno_one",
                 covariance)
-            @test model.M == [validation_geno_one, validation_geno_two]
+            @test [g.name for g in model.M] == ["validation_geno_one", "validation_geno_two"]
+            for (term, source) in zip(model.M, (validation_geno_one, validation_geno_two))
+                @test term !== source
+                @test term.genotypes === source.genotypes
+            end
             @test all(genotype -> genotype.trait_names == ["y1", "y2"], model.M)
             @test getproperty.(model.modelTerms, :trmStr) ==
                 ["y1:intercept", "y1:age", "y2:intercept", "y2:litter"]
