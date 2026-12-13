@@ -178,9 +178,6 @@ function sample_marker_effect_variance(Mi)
         if Mi.method in ["BayesC","BayesL","RR-BLUP","GBLUP"]
             nloci = Mi.method == "BayesC" ? sum(Mi.δ[1]) : Mi.nMarkers
             Mi.G.val  = sample_variance(Mi.α[1], nloci, Mi.G.df, Mi.G.scale, invweights)
-            if Mi.method == "BayesL"
-                sampleGammaArray!(Mi.gammaArray,Mi.α,Mi.G.val) # MH sampler of gammaArray (Appendix C in paper)
-            end
         elseif Mi.method == "BayesR"
             ssq, nnz = bayesr_sigma_sufficient_statistics(Mi.α[1], Mi.δ[1], BAYESR_GAMMA)
             Mi.G.val = (ssq + Mi.G.df * Mi.G.scale) / rand(Chisq(nnz + Mi.G.df))
@@ -193,9 +190,6 @@ function sample_marker_effect_variance(Mi)
         if Mi.method in ["RR-BLUP","BayesC","BayesL","GBLUP"]
             data = (Mi.method == "BayesC" ? Mi.β : Mi.α)
             Mi.G.val =sample_variance(data, Mi.nMarkers, Mi.G.df, Mi.G.scale, invweights, Mi.G.constraint)
-            if Mi.method == "BayesL"
-                sampleGammaArray!(Mi.gammaArray,Mi.α,Mi.G.val) #MH sampler of gammaArray (Appendix C in paper)
-            end
         elseif Mi.method == "BayesR"
             ssq, nmarkers = bayesr_mt_sigma_sufficient_statistics(Mi.β, Mi.δ)
             Mi.G.val = rand(InverseWishart(Mi.G.df + nmarkers, convert(Array, Symmetric(Mi.G.scale + ssq))))

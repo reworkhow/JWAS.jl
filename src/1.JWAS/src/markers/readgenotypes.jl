@@ -197,6 +197,8 @@ O3,0,0,2,1,1
 * **G** is the mean for the prior assigned for the genomic variance with degree of freedom **df**, defaulting to 4.0.
   If **G** is not provided, a value is calculated from responses (phenotypes).
 * Available marker `method` values are "RR-BLUP", "BayesA", "BayesB", "BayesC", "BayesR", "BayesL" (Bayesian lasso), and "GBLUP".
+* For BayesL, `estimate_variance=false` fixes the global marker variance or covariance matrix.
+  JWAS still samples the local shrinkage scale of each SNP.
 * In Bayesian variable selection methods, `Pi` for single-trait analyses is a number; `Pi` for multi-trait analyses is
   a dictionary such as `Pi=Dict([1.0; 1.0]=>0.7,[1.0; 0.0]=>0.1,[0.0; 1.0]=>0.1,[0.0; 0.0]=>0.1)`, defaulting to `all markers
   have effects (Pi = 0.0)` in single-trait analysis and `all markers have effects on all traits

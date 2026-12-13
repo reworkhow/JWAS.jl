@@ -5,7 +5,7 @@ end
 
 function MTBayesC0!(genotypes,ycorr_array,vare)
     MTBayesL!(genotypes.mArray,genotypes.mRinvArray,genotypes.mpRinvm,
-            ycorr_array,genotypes.α,[1.0],vare,genotypes.G.val)
+            ycorr_array,genotypes.α,nothing,vare,genotypes.G.val)
 end
 
 function MTBayesL!(xArray,xRinvArray,xpRinvx,
@@ -21,13 +21,6 @@ function MTBayesL!(xArray,xRinvArray,xpRinvx,
     oldα     = zeros(typeof(alphaArray[1][1]),ntraits)
 
 
-    function getGi_function(gammaArray)
-        f1(x,j,Gi)  = Gi ./ x[j]
-        f2(x,j,Gi)  = Gi
-        size(gammaArray,1)>1 ? f1 : f2
-    end
-    getGi = getGi_function(gammaArray)
-
     for marker=1:nMarkers
         x, xRinv = xArray[marker], xRinvArray[marker]
         for trait=1:ntraits #unadjust for locus j
@@ -35,7 +28,8 @@ function MTBayesL!(xArray,xRinvArray,xpRinvx,
             Rhs[trait]  = dot(xRinv,wArray[trait])+xpRinvx[marker]*oldα[trait]
         end
         Rhs = invR0*Rhs
-        Lhs = xpRinvx[marker]*invR0 + getGi(gammaArray,marker,invG0)
+        marker_precision = gammaArray === nothing ? invG0 : invG0 ./ gammaArray[marker]
+        Lhs = xpRinvx[marker]*invR0 + marker_precision
         for trait = 1:ntraits
             lhs  = Lhs[trait,trait]
             ilhs = 1/lhs

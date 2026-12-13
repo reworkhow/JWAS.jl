@@ -1,4 +1,4 @@
-using JWAS, Random, Test
+using JWAS, DataFrames, Random, Test
 
 @testset "Single-trait BayesL local scales" begin
     @testset "Scalar and one-dimensional matrix quadratics" begin
@@ -51,6 +51,57 @@ using JWAS, Random, Test
             JWAS.BayesL!([x], [x], [2.0], residual, effects, scales, 1.0, 4.0)
             @test only(effects) ≈ expected
             @test residual ≈ y - x * expected
+        end
+    end
+end
+
+@testset "BayesL with fixed global marker variance" begin
+    # For a centered marker x = [-1,0,1] and residual covariance I,
+    # z = x'y/2 has noise variance 1/2 in each trait. Integrate out the
+    # shared scale γ using t = sqrt(γ) and its Gamma prior with scale 8.
+    function reference_moments(z)
+        ntraits = length(z)
+        t = 0.001:0.001:20
+        marker_var = t.^2 ./ (4 * (ntraits + 1))
+        marginal_var = marker_var .+ 0.5
+        weights = t.^ntraits .* exp.(-t.^2 ./ 8 .- sum(abs2, z) ./ (2 .* marginal_var))
+        weights ./= marginal_var.^(ntraits / 2)
+        weights ./= sum(weights)
+        gain = marker_var ./ marginal_var
+        conditional_mean = gain .* first(z)
+        m = sum(weights .* conditional_mean)
+        v = sum(weights .* (0.5 .* gain .+ (conditional_mean .- m).^2))
+        return m, sqrt(v)
+    end
+
+    mktempdir() do tmp
+        for ntraits in (1, 2)
+            variance = ntraits == 1 ? 1.0 : [1.0 0.0; 0.0 1.0]
+            formula = "y1 = intercept + fixed_bayesl_geno"
+            if ntraits == 2
+                formula *= "; y2 = intercept + fixed_bayesl_geno"
+            end
+            expected_mean, expected_sd = reference_moments([1.5, -1.0][1:ntraits])
+            for seed in (187, 188)
+                global fixed_bayesl_geno = get_genotypes(
+                    reshape([0., 1., 2.], 3, 1), variance; method="BayesL",
+                    G_is_marker_variance=true, estimate_variance=false, estimatePi=false,
+                    double_precision=true, quality_control=false)
+                model = build_model(formula, variance; estimate_variance=false)
+                data = DataFrame(ID=fixed_bayesl_geno.obsID, y1=[-1., 1., 2.], y2=[1., 0., -1.])
+                output = runMCMC(model, data; chain_length=35_000, burnin=5_000,
+                    output_samples_frequency=3, seed, output_folder=tempname(tmp),
+                    outputEBV=false, output_heritability=false, output_marker_effect_samples=false,
+                    double_precision=true, printout_model_info=false, printout_frequency=35_001)
+                term = only(model.M)
+                @test term.G.val ≈ variance / (4 * (ntraits + 1))
+                @test isfinite(only(term.gammaArray)) && only(term.gammaArray) > 0
+                markers = output["marker effects fixed_bayesl_geno"]
+                @test nrow(markers) == ntraits
+                marker = only(eachrow(filter(row -> row.Trait == "y1" && string(row.Marker_ID) == "1", markers)))
+                @test marker.Estimate ≈ expected_mean atol=0.04
+                @test marker.SD ≈ expected_sd atol=0.04
+            end
         end
     end
 end

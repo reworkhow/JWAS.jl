@@ -281,7 +281,6 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                         MTBayesC0!(Mi,wArray,mme.R.val)
                     end
                 elseif Mi.method == "BayesL"
-                    #problem with sampleGammaArray
                     if Mi.G.constraint==true
                         megaBayesL!(Mi,wArray,mme.R.val)
                     else
@@ -328,11 +327,16 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 ########################################################################
                 # Variance of Marker Effects
                 ########################################################################
-                if Mi.G.estimate_variance == true #methd specific estimate_variance
+                if Mi.G.estimate_variance
                     sample_marker_effect_variance(Mi)
-                    if mme.MCMCinfo.double_precision == false && Mi.method != "BayesB"
-                        Mi.G.val = Float32.(Mi.G.val)
-                    end
+                end
+                # BayesL local scales are latent variables even when the global variance is fixed.
+                if Mi.method == "BayesL"
+                    covariance = Mi.G.constraint ? Diagonal(Mi.G.val) : Mi.G.val
+                    sampleGammaArray!(Mi.gammaArray, Mi.α, covariance)
+                end
+                if Mi.G.estimate_variance && !mme.MCMCinfo.double_precision && Mi.method != "BayesB"
+                    Mi.G.val = Float32.(Mi.G.val)
                 end
                 ########################################################################
                 # Scale Parameter in Priors for Marker Effect Variances
