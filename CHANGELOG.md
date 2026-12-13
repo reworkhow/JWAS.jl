@@ -2,19 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v3.3.1 — 2026-12-13
 
 - Build independent models from one `get_genotypes` input. Each model owns its
   sampler state and, for packed data, its file reader. Read fitted marker
   effects from the results or `only(model.M).α`. The input `geno.α` retains
-  its starting values. Call `close(model)` to release a packed reader early.
+  its starting values. Call `close(model)` to release a packed reader early (#193).
 - Initialize an unidentified marker covariance at zero when the joint inclusion
   probability and target genomic covariance are both zero. Reject conflicting
-  targets and check positive definiteness.
+  targets and check positive definiteness (#190).
 - Initialize the three probit intercepts in two-trait annotated BayesC from
-  the requested joint probabilities, including finite bounds at the endpoints.
+  the requested joint probabilities, including finite bounds at the endpoints (#191).
 - Check custom location and marker effects at the selected precision before
-  sampling. Require compatible starting inclusion states for mixture models.
+  sampling. Require compatible starting inclusion states for mixture models (#192).
+- Speed up conversion of CSV genotypes that have already passed quality control.
+  With `conversion_mode=:lowmem` and `quality_control=false`, JWAS parses each
+  genotype call once and groups writes for wide panels.
+- Let each Julia version resolve dependencies from `Project.toml` in a fresh
+  checkout. This fixes an HTTP loading error on Julia 1.12.
 
 ## v3.3.0 — 2026-12-12
 
