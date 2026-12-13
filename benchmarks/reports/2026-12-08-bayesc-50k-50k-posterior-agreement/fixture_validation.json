@@ -1,0 +1,12 @@
+{
+  "individuals": 50000,
+  "markers": 50000,
+  "calls": 2500000000,
+  "markers_independently_decoded": 79,
+  "sampled_min_freq": 0.12393,
+  "sampled_max_freq": 0.50334,
+  "packed_bytes": 625000000,
+  "all_fixture_logical_bytes": 626628688,
+  "packed_allocated_bytes": 625000448,
+  "all_fixture_allocated_bytes": 626638848
+}

@@ -1,0 +1,97 @@
+2026-12-08T19:42:55 RESOURCES active=0 available=83% rss_gib=0.00 disk_free_gib=132.1
+2026-12-08T19:42:55 START packed-cpu 1 pid=3495
+2026-12-08T19:42:55 START packed-cpu 2 pid=3496
+2026-12-08T19:42:55 START packed-cpu 3 pid=3497
+2026-12-08T19:42:55 START packed-cpu 4 pid=3498
+2026-12-08T19:42:55 START packed-metal 1 pid=3499
+2026-12-08T19:42:55 START dense 1 pid=3500
+2026-12-08T19:43:25 RESOURCES active=6 available=81% rss_gib=16.65 disk_free_gib=132.1
+2026-12-08T19:43:56 RESOURCES active=6 available=80% rss_gib=16.17 disk_free_gib=132.1
+2026-12-08T19:44:26 RESOURCES active=6 available=80% rss_gib=15.84 disk_free_gib=132.0
+2026-12-08T19:44:31 DONE dense 1
+2026-12-08T19:44:31 START dense 2 pid=3808
+2026-12-08T19:44:56 RESOURCES active=6 available=80% rss_gib=16.00 disk_free_gib=132.1
+2026-12-08T19:45:01 DONE packed-metal 1
+2026-12-08T19:45:01 START packed-metal 2 pid=3838
+2026-12-08T19:45:27 RESOURCES active=6 available=81% rss_gib=16.34 disk_free_gib=132.1
+2026-12-08T19:45:57 RESOURCES active=6 available=79% rss_gib=16.76 disk_free_gib=132.1
+2026-12-08T19:46:02 DONE dense 2
+2026-12-08T19:46:02 START dense 3 pid=3969
+2026-12-08T19:46:27 RESOURCES active=6 available=79% rss_gib=16.14 disk_free_gib=132.1
+2026-12-08T19:46:58 RESOURCES active=6 available=79% rss_gib=16.77 disk_free_gib=132.0
+2026-12-08T19:47:08 DONE packed-metal 2
+2026-12-08T19:47:08 START packed-metal 3 pid=4081
+2026-12-08T19:47:28 RESOURCES active=6 available=81% rss_gib=16.89 disk_free_gib=132.0
+2026-12-08T19:47:33 DONE dense 3
+2026-12-08T19:47:33 START dense 4 pid=4103
+2026-12-08T19:47:58 RESOURCES active=6 available=79% rss_gib=16.47 disk_free_gib=132.1
+2026-12-08T19:48:29 RESOURCES active=6 available=80% rss_gib=16.91 disk_free_gib=132.0
+2026-12-08T19:48:59 RESOURCES active=6 available=79% rss_gib=17.24 disk_free_gib=132.0
+2026-12-08T19:49:09 DONE dense 4
+2026-12-08T19:49:09 START dense-fast 1 pid=4302
+2026-12-08T19:49:14 DONE packed-metal 3
+2026-12-08T19:49:14 START packed-metal 4 pid=4309
+2026-12-08T19:49:29 RESOURCES active=6 available=81% rss_gib=15.36 disk_free_gib=132.0
+2026-12-08T19:50:00 RESOURCES active=6 available=79% rss_gib=16.26 disk_free_gib=132.0
+2026-12-08T19:50:30 RESOURCES active=6 available=79% rss_gib=16.49 disk_free_gib=132.0
+2026-12-08T19:51:00 RESOURCES active=6 available=79% rss_gib=16.70 disk_free_gib=131.9
+2026-12-08T19:51:15 DONE packed-metal 4
+2026-12-08T19:51:15 START packed-metal-fast 1 pid=4784
+2026-12-08T19:51:31 RESOURCES active=6 available=81% rss_gib=16.47 disk_free_gib=132.0
+2026-12-08T19:52:01 RESOURCES active=6 available=79% rss_gib=16.74 disk_free_gib=131.9
+2026-12-08T19:52:31 DONE dense-fast 1
+2026-12-08T19:52:31 RESOURCES active=5 available=79% rss_gib=5.13 disk_free_gib=131.9
+2026-12-08T19:52:31 START dense-fast 2 pid=4890
+2026-12-08T19:53:01 RESOURCES active=6 available=79% rss_gib=16.36 disk_free_gib=131.9
+2026-12-08T19:53:32 RESOURCES active=6 available=79% rss_gib=16.46 disk_free_gib=131.9
+2026-12-08T19:54:02 RESOURCES active=6 available=79% rss_gib=16.69 disk_free_gib=131.9
+2026-12-08T19:54:32 RESOURCES active=6 available=79% rss_gib=16.87 disk_free_gib=131.8
+2026-12-08T19:55:03 DONE packed-metal-fast 1
+2026-12-08T19:55:03 RESOURCES active=5 available=81% rss_gib=15.54 disk_free_gib=131.8
+2026-12-08T19:55:03 START packed-metal-fast 2 pid=5099
+2026-12-08T19:55:33 RESOURCES active=6 available=81% rss_gib=17.30 disk_free_gib=131.8
+2026-12-08T19:55:53 DONE dense-fast 2
+2026-12-08T19:55:53 START dense-fast 3 pid=5138
+2026-12-08T19:56:03 RESOURCES active=6 available=79% rss_gib=6.16 disk_free_gib=131.8
+2026-12-08T19:56:19 DONE packed-cpu 1
+2026-12-08T19:56:19 DONE packed-cpu 2
+2026-12-08T19:56:19 DONE packed-cpu 3
+2026-12-08T19:56:19 DONE packed-cpu 4
+2026-12-08T19:56:19 START packed-cpu-fast 1 pid=5178
+2026-12-08T19:56:19 START packed-cpu-fast 2 pid=5179
+2026-12-08T19:56:19 START packed-cpu-fast 3 pid=5180
+2026-12-08T19:56:19 START packed-cpu-fast 4 pid=5182
+2026-12-08T19:56:34 RESOURCES active=6 available=80% rss_gib=17.15 disk_free_gib=132.0
+2026-12-08T19:57:04 RESOURCES active=6 available=79% rss_gib=17.95 disk_free_gib=132.0
+2026-12-08T19:57:35 RESOURCES active=6 available=79% rss_gib=18.25 disk_free_gib=132.0
+2026-12-08T19:58:05 RESOURCES active=6 available=79% rss_gib=18.51 disk_free_gib=132.0
+2026-12-08T19:58:35 RESOURCES active=6 available=79% rss_gib=18.54 disk_free_gib=131.9
+2026-12-08T19:59:00 DONE packed-metal-fast 2
+2026-12-08T19:59:01 START packed-metal-fast 3 pid=5364
+2026-12-08T19:59:06 RESOURCES active=6 available=80% rss_gib=17.67 disk_free_gib=132.0
+2026-12-08T19:59:21 DONE dense-fast 3
+2026-12-08T19:59:21 START dense-fast 4 pid=5406
+2026-12-08T19:59:36 RESOURCES active=6 available=80% rss_gib=11.54 disk_free_gib=132.0
+2026-12-08T20:00:06 RESOURCES active=6 available=79% rss_gib=18.20 disk_free_gib=132.0
+2026-12-08T20:00:37 RESOURCES active=6 available=79% rss_gib=18.36 disk_free_gib=131.9
+2026-12-08T20:01:07 RESOURCES active=6 available=79% rss_gib=18.59 disk_free_gib=131.9
+2026-12-08T20:01:37 RESOURCES active=6 available=78% rss_gib=18.76 disk_free_gib=131.9
+2026-12-08T20:02:07 RESOURCES active=6 available=78% rss_gib=18.79 disk_free_gib=131.8
+2026-12-08T20:02:38 RESOURCES active=6 available=78% rss_gib=18.86 disk_free_gib=131.8
+2026-12-08T20:02:53 DONE dense-fast 4
+2026-12-08T20:03:08 DONE packed-metal-fast 3
+2026-12-08T20:03:08 RESOURCES active=4 available=79% rss_gib=5.11 disk_free_gib=131.8
+2026-12-08T20:03:08 START packed-metal-fast 4 pid=5661
+2026-12-08T20:03:38 RESOURCES active=5 available=79% rss_gib=6.67 disk_free_gib=131.8
+2026-12-08T20:04:09 RESOURCES active=5 available=78% rss_gib=6.77 disk_free_gib=131.8
+2026-12-08T20:04:29 DONE packed-cpu-fast 1
+2026-12-08T20:04:29 DONE packed-cpu-fast 2
+2026-12-08T20:04:29 DONE packed-cpu-fast 3
+2026-12-08T20:04:29 DONE packed-cpu-fast 4
+2026-12-08T20:04:39 RESOURCES active=1 available=78% rss_gib=1.68 disk_free_gib=132.0
+2026-12-08T20:05:10 RESOURCES active=1 available=78% rss_gib=1.69 disk_free_gib=132.0
+2026-12-08T20:05:40 RESOURCES active=1 available=78% rss_gib=1.69 disk_free_gib=131.9
+2026-12-08T20:06:10 RESOURCES active=1 available=78% rss_gib=1.69 disk_free_gib=131.9
+2026-12-08T20:06:40 RESOURCES active=1 available=78% rss_gib=1.69 disk_free_gib=131.9
+2026-12-08T20:06:50 DONE packed-metal-fast 4
+2026-12-08T20:06:50 ALL_CHAINS_COMPLETE

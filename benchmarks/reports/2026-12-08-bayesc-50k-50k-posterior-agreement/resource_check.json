@@ -1,0 +1,170 @@
+{
+  "packed_input_bytes": 625000000,
+  "holdout_design_bytes": 102400000,
+  "packed_gram_bytes": 44566597,
+  "compressed_marker_trace_bytes": 24901314,
+  "sampled_combined_worker_rss_peak_gib": 18.86,
+  "sampled_minimum_free_disk_gib": 131.8,
+  "host_swapins_start": 12,
+  "host_swapins_end": 12,
+  "host_swapouts_start": 16,
+  "host_swapouts_end": 16,
+  "fits": [
+    {
+      "fit": "dense-1",
+      "peak_physical_footprint_bytes": 11998471624,
+      "peak_resident_set_size_bytes": 12187336704,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-2",
+      "peak_physical_footprint_bytes": 12189198032,
+      "peak_resident_set_size_bytes": 12693094400,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-3",
+      "peak_physical_footprint_bytes": 12503787360,
+      "peak_resident_set_size_bytes": 12957548544,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-4",
+      "peak_physical_footprint_bytes": 12599551912,
+      "peak_resident_set_size_bytes": 13038026752,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-fast-1",
+      "peak_physical_footprint_bytes": 12133607048,
+      "peak_resident_set_size_bytes": 12533317632,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-fast-2",
+      "peak_physical_footprint_bytes": 12729378848,
+      "peak_resident_set_size_bytes": 13168885760,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-fast-3",
+      "peak_physical_footprint_bytes": 12354234136,
+      "peak_resident_set_size_bytes": 12790497280,
+      "process_swaps": 0
+    },
+    {
+      "fit": "dense-fast-4",
+      "peak_physical_footprint_bytes": 12508063632,
+      "peak_resident_set_size_bytes": 12967362560,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-1",
+      "peak_physical_footprint_bytes": 937559624,
+      "peak_resident_set_size_bytes": 1134411776,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-2",
+      "peak_physical_footprint_bytes": 882689536,
+      "peak_resident_set_size_bytes": 1118027776,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-3",
+      "peak_physical_footprint_bytes": 919012864,
+      "peak_resident_set_size_bytes": 1137557504,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-4",
+      "peak_physical_footprint_bytes": 904906312,
+      "peak_resident_set_size_bytes": 1152991232,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-fast-1",
+      "peak_physical_footprint_bytes": 1045530256,
+      "peak_resident_set_size_bytes": 1370144768,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-fast-2",
+      "peak_physical_footprint_bytes": 1051788944,
+      "peak_resident_set_size_bytes": 1375436800,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-fast-3",
+      "peak_physical_footprint_bytes": 1121404632,
+      "peak_resident_set_size_bytes": 1411317760,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-cpu-fast-4",
+      "peak_physical_footprint_bytes": 1043809984,
+      "peak_resident_set_size_bytes": 1362575360,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-1",
+      "peak_physical_footprint_bytes": 1357531416,
+      "peak_resident_set_size_bytes": 1655390208,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-2",
+      "peak_physical_footprint_bytes": 1361905896,
+      "peak_resident_set_size_bytes": 1782087680,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-3",
+      "peak_physical_footprint_bytes": 1378879768,
+      "peak_resident_set_size_bytes": 1782939648,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-4",
+      "peak_physical_footprint_bytes": 1377143064,
+      "peak_resident_set_size_bytes": 1781972992,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-1",
+      "peak_physical_footprint_bytes": 1375308032,
+      "peak_resident_set_size_bytes": 1805991936,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-2",
+      "peak_physical_footprint_bytes": 1412466920,
+      "peak_resident_set_size_bytes": 1813741568,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-3",
+      "peak_physical_footprint_bytes": 1409468720,
+      "peak_resident_set_size_bytes": 1819983872,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-4",
+      "peak_physical_footprint_bytes": 1400146176,
+      "peak_resident_set_size_bytes": 1818296320,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-5",
+      "peak_physical_footprint_bytes": 1448954112,
+      "peak_resident_set_size_bytes": 1849671680,
+      "process_swaps": 0
+    },
+    {
+      "fit": "packed-metal-fast-6",
+      "peak_physical_footprint_bytes": 1375439152,
+      "peak_resident_set_size_bytes": 1873199104,
+      "process_swaps": 0
+    }
+  ]
+}
