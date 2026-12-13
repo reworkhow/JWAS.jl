@@ -13,6 +13,7 @@ const BAYESR_GAMMA = Float64[0.0, 0.01, 0.1, 1.0]
 
 #Models
 include("types.jl")
+include("mcmc_schedule.jl")
 include("variance_priors.jl")
 include("markers/annotation_setup.jl")
 include("build_MME.jl")
@@ -321,7 +322,7 @@ function runMCMC(mme::MME,df;
         end
     end
     ############################################################################
-    # Create an folder to save outputs
+    # Select a new output folder. Create it only after validating the schedule.
     ############################################################################
     myfolder,folderi = output_folder, 1
     while ispath(output_folder)
@@ -329,10 +330,8 @@ function runMCMC(mme::MME,df;
         output_folder = myfolder*string(folderi)
         folderi += 1
     end
-    mkdir(output_folder)
-    printstyled("The folder $output_folder is created to save results.\n",bold=false,color=:green)
     ############################################################################
-    # Save MCMC argumenets in MCMCinfo
+    # Save MCMC arguments in MCMCinfo
     ############################################################################
     mme.MCMCinfo = MCMCinfo(heterogeneous_residuals,
                    chain_length,burnin,output_samples_frequency,output_marker_effect_samples,
@@ -350,6 +349,17 @@ function runMCMC(mme::MME,df;
     prediction_setup(mme)  #set prediction equation, defaulting to genetic values
     check_outputID(mme)    #check individual of interest for prediction
     df_whole,train_index = make_dataframes(df,mme)
+    schedule = resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequency,
+                                     fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
+    mme.MCMCinfo.chain_length = schedule.passes
+    mme.MCMCinfo.fast_blocks = schedule.fast_blocks
+
+    mkdir(output_folder)
+    printstyled("The folder $output_folder is created to save results.\n",bold=false,color=:green)
+    phenotypes_id_file = joinpath(output_folder,"IDs_for_individuals_with_phenotypes.txt")
+    writedlm(phenotypes_id_file,unique(mme.obsID))
+    printstyled("Phenotypes for ",length(train_index)," observations are used in the analysis. ",
+                "These individual IDs are saved in the file $phenotypes_id_file.\n",bold=false,color=:green)
     set_default_priors_for_variance_components(mme,df_whole)  #check priors (set default priors)
     T = double_precision ? Float64 : Float32
     causal_structure !== false && (mme.R.constraint = true)
@@ -361,40 +371,6 @@ function runMCMC(mme::MME,df;
             SSBRrun(mme,df_whole,train_index,big_memory)
         end
         set_marker_hyperparameters_variances_and_pi(mme)
-    end
-    ############################################################################
-    #fast blocks #now only work for one geno
-    ############################################################################
-    if fast_blocks != false
-        if fast_blocks === true
-            block_size = Int(floor(sqrt(mme.M[1].nObs)))
-        elseif fast_blocks isa Number
-            block_size = Int(floor(fast_blocks))
-        elseif fast_blocks isa AbstractVector{<:Integer}
-            block_starts = collect(Int.(fast_blocks))
-            validate_fast_block_starts(block_starts, mme.M[1].nMarkers)
-            mme.MCMCinfo.fast_blocks = block_starts
-            println("BLOCK STARTS: $(mme.MCMCinfo.fast_blocks)")
-            flush(stdout)
-            block_size = false
-        else
-            error("fast_blocks must be false, true, a positive number, or a vector of block start positions.")
-        end
-        if block_size !== false
-            block_size >= 1 || error("fast_blocks block size must be at least 1.")
-            mme.MCMCinfo.fast_blocks  = collect(range(1, step=block_size, stop=mme.M[1].nMarkers))
-            length(mme.MCMCinfo.fast_blocks) > 1 || error("fast_blocks block size must create at least two block starts.")
-            mme.MCMCinfo.chain_length = Int(floor(chain_length/(mme.MCMCinfo.fast_blocks[2]-mme.MCMCinfo.fast_blocks[1]))) #number of outer loop
-            println("BLOCK SIZE: $block_size")
-            flush(stdout)
-        end
-    end
-    if fast_blocks != false && RRM == false
-        passes_after_burnin = mme.MCMCinfo.chain_length - burnin
-        passes_after_burnin > 0 ||
-            throw(ArgumentError("Fast blocks resolved to $(mme.MCMCinfo.chain_length) outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
-        output_samples_frequency <= passes_after_burnin ||
-            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
     end
     ############################################################################
     # Adhoc functions
@@ -631,12 +607,16 @@ function runMCMC(mme::MME,df;
                                   output_samples_frequency = output_samples_frequency,
                                   update_priors_frequency  = update_priors_frequency,
                                   output_folder            = mme.MCMCinfo.output_folder,
-                                  nIter                    = chain_length)
+                                  nIter                    = schedule.passes)
     end
 
     ############################################################################
     # Save output to text files
     ############################################################################
+    mme.output["MCMC metadata"] = DataFrame(
+        requested_chain_length=[chain_length], effective_passes=[schedule.passes],
+        burnin=[burnin], output_samples_frequency=[output_samples_frequency],
+        retained_draws=[schedule.retained_draws])
     for (key,value) in mme.output
       CSV.write(output_folder*"/"*replace(key," "=>"_")*".txt",value)
     end
