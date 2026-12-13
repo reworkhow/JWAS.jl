@@ -82,6 +82,32 @@ function validate_fast_block_starts(block_starts::AbstractVector{<:Integer}, nma
     return nothing
 end
 
+# Number of draws a schedule saves, or an ArgumentError when it saves none (#200).
+#
+# `chain_length` is the number of iterations for an ordinary schedule, and the number of
+# outer passes for fast blocks (JWAS divides `chain_length` by the block width, so pass the
+# resolved outer-pass count). `burnin` and `output_samples_frequency` count iterations of
+# that same schedule. A schedule that retains no draw returns zero estimates and reports
+# success, so every schedule is checked before the chain starts.
+function saved_draw_count(chain_length::Integer, burnin::Integer, output_samples_frequency::Integer;
+                          fast_blocks::Bool = false)
+    output_samples_frequency >= 1 ||
+        throw(ArgumentError("output_samples_frequency must be at least 1, got $output_samples_frequency."))
+    passes_after_burnin = chain_length - burnin
+    if fast_blocks
+        passes_after_burnin > 0 ||
+            throw(ArgumentError("Fast blocks resolved to $chain_length outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
+        output_samples_frequency <= passes_after_burnin ||
+            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
+    else
+        passes_after_burnin > 0 ||
+            throw(ArgumentError("burnin=$burnin leaves no iteration after burn-in in a chain of length $chain_length. Reduce burnin to at most $(chain_length - 1)."))
+        output_samples_frequency <= passes_after_burnin ||
+            throw(ArgumentError("The schedule saves no draws: output_samples_frequency=$output_samples_frequency but only $passes_after_burnin iteration(s) follow burnin=$burnin. Set output_samples_frequency to at most $passes_after_burnin."))
+    end
+    return div(passes_after_burnin, output_samples_frequency)
+end
+
 """
     runMCMC(model::MME,df::DataFrame;
             #Data
@@ -176,32 +202,6 @@ end
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
-# Number of draws a schedule saves, or an ArgumentError when it saves none (#200).
-#
-# `chain_length` is the number of iterations for an ordinary schedule, and the number of
-# outer passes for fast blocks (JWAS divides `chain_length` by the block width, so pass the
-# resolved outer-pass count). `burnin` and `output_samples_frequency` count iterations of
-# that same schedule. A schedule that retains no draw returns zero estimates and reports
-# success, so every schedule is checked before the chain starts.
-function saved_draw_count(chain_length::Integer, burnin::Integer, output_samples_frequency::Integer;
-                          fast_blocks::Bool = false)
-    output_samples_frequency >= 1 ||
-        throw(ArgumentError("output_samples_frequency must be at least 1, got $output_samples_frequency."))
-    passes_after_burnin = chain_length - burnin
-    if fast_blocks
-        passes_after_burnin > 0 ||
-            throw(ArgumentError("Fast blocks resolved to $chain_length outer passes with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
-        output_samples_frequency <= passes_after_burnin ||
-            throw(ArgumentError("Fast blocks need at least one saved draw. Set output_samples_frequency to at most $passes_after_burnin for this chain length and burnin."))
-    else
-        passes_after_burnin > 0 ||
-            throw(ArgumentError("burnin=$burnin leaves no iteration after burn-in in a chain of length $chain_length. Reduce burnin to at most $(chain_length - 1)."))
-        output_samples_frequency <= passes_after_burnin ||
-            throw(ArgumentError("The schedule saves no draws: output_samples_frequency=$output_samples_frequency but only $passes_after_burnin iteration(s) follow burnin=$burnin. Set output_samples_frequency to at most $passes_after_burnin."))
-    end
-    return div(passes_after_burnin, output_samples_frequency)
-end
-
 function runMCMC(mme::MME,df;
                 #Data
                 heterogeneous_residuals           = false,

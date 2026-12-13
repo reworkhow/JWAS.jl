@@ -47,3 +47,11 @@ using JWAS
         @test_throws ArgumentError JWAS.saved_draw_count(explicit, 1, 2; fast_blocks = true)
     end
 end
+
+@testset "runMCMC keeps its docstring (#211 review)" begin
+    # The helper above runMCMC's docstring took it: Julia attaches a docstring to
+    # the next definition, so @doc runMCMC reported no documentation.
+    doc = string(@doc JWAS.runMCMC)
+    @test !occursin("No documentation found", doc)
+    @test occursin("printout_model_info", doc)
+end
