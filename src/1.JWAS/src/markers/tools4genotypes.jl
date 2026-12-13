@@ -553,18 +553,38 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
     end
 end
 
-function genetic2marker(M::Genotypes,Pi::Dict)
-  ntraits = size(M.genetic_variance.val,1)
-  denom   = zeros(ntraits,ntraits)
-  for i in 1:ntraits
-    for j in i:ntraits
-      pi_selected = filter(d->d.first[i]==1.0 && d.first[j]==1.0,Pi)
+function genetic2marker(M::Genotypes, Pi::AbstractDict)
+    target = M.genetic_variance.val
+    ntraits = size(target, 1)
+    isfinite(M.sum2pq) && M.sum2pq > 0 ||
+        throw(ArgumentError("Deriving marker covariance for $(M.name) requires a positive, finite sum of 2pq."))
 
-      denom[i,j] = M.sum2pq*sum(values(pi_selected))
-      denom[j,i] = denom[i,j]
+    # The diagonal gives marginal inclusion and each off-diagonal gives joint inclusion.
+    inclusion = zeros(ntraits, ntraits)
+    for (state, probability) in Pi
+        for i in 1:ntraits
+            state[i] == 1 || continue
+            for j in i:ntraits
+                state[j] == 1 && (inclusion[i, j] += probability)
+            end
+        end
     end
-  end
-  M.G.val = M.genetic_variance.val ./ denom
+    marker = zeros(ntraits, ntraits)
+    for i in 1:ntraits
+        inclusion[i, i] > 0 ||
+            throw(ArgumentError("Deriving marker variance for $(M.name) requires positive marginal inclusion in Pi for trait $i."))
+        marker[i, i] = target[i, i] / (M.sum2pq * inclusion[i, i])
+    end
+    for i in 1:ntraits, j in (i + 1):ntraits
+        if iszero(inclusion[i, j])
+            iszero(target[i, j]) ||
+                throw(ArgumentError("Nonzero genomic covariance for $(M.name) traits $i and $j is incompatible with zero joint inclusion in Pi."))
+            # This covariance is unidentified. Initialize it at zero without constraining later draws.
+            continue
+        end
+        marker[i, j] = marker[j, i] = target[i, j] / (M.sum2pq * inclusion[i, j])
+    end
+    M.G.val = marker
 end
 
 function genetic2marker(M::Genotypes, snp_pi::AbstractMatrix{<:Real})

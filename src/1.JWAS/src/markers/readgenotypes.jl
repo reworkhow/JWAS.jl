@@ -207,6 +207,12 @@ O3,0,0,2,1,1
   (Pi=Dict([1.0; 1.0]=>1.0,[0.0; 0.0]=>0.0))` in multi-trait analysis. For unannotated BayesC, set
   `estimatePi=false` to fix the supplied probabilities. With `estimatePi=true` (the default), declared
   states with zero starting probability can acquire positive probability.
+* With an unannotated joint `Pi` and `G_is_marker_variance=false`, every trait needs
+  positive marginal inclusion. If a pair has zero joint inclusion, its genomic
+  covariance must be zero. JWAS initializes that marker covariance at zero and
+  still checks the full matrix for positive definiteness. This initialization
+  places no restriction on subsequent covariance draws. Supply a valid marker
+  covariance directly with `G_is_marker_variance=true` to choose a different value.
 * Scale parameter for prior of marker effect variance is estimated if `estimate_scale` = true, defaulting to `false`.
 * `annotations` enables annotation-aware BayesC/BayesR. Supply a numeric matrix with one row per raw marker; JWAS prepends an intercept column internally after marker QC/filtering.
   `get_genotypes` validates and stores this raw annotation information. If a method's annotation prior depends on the eventual number of traits
