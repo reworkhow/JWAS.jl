@@ -62,6 +62,7 @@ Depth = 3
 Pages = [
   "manual/getstarted.md",
   "manual/workflow.md",
+  "manual/binary_marker_effects.md",
   "manual/bayesc_bayesr_comparison.md",
   "manual/annotated_bayesc.md",
   "manual/multitrait_annotated_bayesc.md",

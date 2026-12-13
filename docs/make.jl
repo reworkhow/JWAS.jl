@@ -16,6 +16,7 @@ makedocs(
         "Manual" => Any[
             "Get Started" => "manual/getstarted.md",
             "Workflow" => "manual/workflow.md",
+            "Saving marker effects in binary" => "manual/binary_marker_effects.md",
             "BayesC and BayesR Comparison" => "manual/bayesc_bayesr_comparison.md",
             "Annotated BayesC" => "manual/annotated_bayesc.md",
             "Multi-Trait Annotated BayesC" => "manual/multitrait_annotated_bayesc.md",

@@ -367,6 +367,9 @@ coefficient draws, so it requires marker traces with matching intervals.
 
 ### Binary marker-effect samples
 
+See [Saving marker effects in binary](binary_marker_effects.md) for a
+runnable BayesC example and measured file sizes, fit times and GWAS times.
+
 Text remains the default. To save complete draws in binary, set
 `marker_trace_format=:binary`. For a model with the genotype term `geno`
 and trait `y`, the following example saves 400 draws after burn-in.
