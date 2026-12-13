@@ -95,9 +95,10 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
     ############################################################################
     #  SET UP OUTPUT MCMC samples
     ############################################################################
-    if output_samples_frequency != 0
-        outfile=output_MCMC_samples_setup(mme,nIter-burnin,output_samples_frequency,output_folder*"/MCMC_samples")
-    end
+    outfile = Dict{String,IOStream}()
+    try
+        output_MCMC_samples_setup(mme,nIter-burnin,output_samples_frequency,
+                                  output_folder*"/MCMC_samples"; outfile)
     ############################################################################
     # MCMC (starting values for sol (zeros);  mme.RNew; G0 are used)
     ############################################################################
@@ -193,6 +194,7 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
         ########################################################################
         # 3.1 Save MCMC samples
         ########################################################################
+        output_marker_trace!(mme, outfile, iter)
         if iter>burnin && (iter-burnin)%output_samples_frequency == 0
             if mme.pedTrmVec!=0
                 # polygenic_pos = findfirst(i -> i.randomType=="A", mme.rndTrmVec)
@@ -248,10 +250,8 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
     ############################################################################
     # After MCMC
     ############################################################################
-    if output_samples_frequency != 0
-      for (key,value) in outfile
-        close(value)
-      end
+    finally
+        foreach(close, values(outfile))
     end
     output=output_result(mme,output_folder,
                           mme.solMean,mme.meanVare,

@@ -163,17 +163,14 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     ############################################################################
     # Starting values for SEM
     ############################################################################
-    if causal_structure != false
-        Y,Λy,causal_structure_outfile = SEM_setup(wArray,causal_structure,mme)
-    end
-    ############################################################################
-    #  SET UP OUTPUT MCMC samples
-    ############################################################################
-    if output_samples_frequency != 0
-        outfile=output_MCMC_samples_setup(mme,chain_length-burnin,
-                                          output_samples_frequency,
-                                          output_folder*"/MCMC_samples")
-    end
+    outfile = Dict{String,IOStream}()
+    causal_structure_outfile = nothing
+    try
+        if causal_structure != false
+            Y,Λy,causal_structure_outfile = SEM_setup(wArray,causal_structure,mme)
+        end
+        output_MCMC_samples_setup(mme,chain_length-burnin,output_samples_frequency,
+                                  output_folder*"/MCMC_samples"; outfile)
     ############################################################################
     # MCMC (starting values for sol (zeros);  mme.RNew; G0 are used)
     ############################################################################
@@ -408,6 +405,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
         ########################################################################
         # 3.1 Save MCMC samples
         ########################################################################
+        output_marker_trace!(mme, outfile, iter)
         if iter>burnin && (iter-burnin)%output_samples_frequency == 0
             #MCMC samples from posterior distributions
             nsamples       = (iter-burnin)/output_samples_frequency
@@ -435,13 +433,9 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     ############################################################################
     # After MCMC
     ############################################################################
-    if output_samples_frequency != 0
-      for (key,value) in outfile
-        close(value)
-      end
-      if causal_structure != false
-        close(causal_structure_outfile)
-      end
+    finally
+        foreach(close, values(outfile))
+        isnothing(causal_structure_outfile) || close(causal_structure_outfile)
     end
     if methods == "GBLUP"
         for Mi in mme.M

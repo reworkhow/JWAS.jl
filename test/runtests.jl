@@ -127,6 +127,7 @@ println()
         @testset "Input Validation" begin
             include(joinpath(@__DIR__, "unit", "test_input_validation.jl"))
             include(joinpath(@__DIR__, "unit", "test_mcmc_schedule.jl"))
+            include(joinpath(@__DIR__, "unit", "test_marker_traces.jl"))
             include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
         end
 

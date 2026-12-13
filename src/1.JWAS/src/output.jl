@@ -345,10 +345,12 @@ end
 
 (internal function) Set up text files to save MCMC samples.
 """
-function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name="MCMC_samples")
+function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name="MCMC_samples"; outfile=Dict{String,IOStream}())
   ntraits     = size(mme.lhsVec,1)
-
-  outfile = Dict{String,IOStream}()
+  # The workspace and any Gram cache have been built since preflight.
+  trace = mme.MCMCinfo.marker_trace
+  required = trace.estimated_bytes + trace.parameter_bytes
+  required > 0 && check_marker_trace_space(required, trace.ratio, mme.MCMCinfo.output_folder)
 
   outvar = ["residual_variance"]
   if mme.pedTrmVec != 0
@@ -493,15 +495,7 @@ function output_MCMC_samples(mme,vRes,G0,
     end
     if mme.M != 0 && outfile != false
       for Mi in mme.M
-         if mme.MCMCinfo.output_marker_effect_samples
-             ntraits_geno = mme.MCMCinfo.RRM == false ? Mi.ntraits : length(mme.lhsVec)
-             geno_names = mme.MCMCinfo.RRM == false ? Mi.trait_names : string.(mme.lhsVec)
-             for traiti in 1:ntraits_geno
-                writedlm(outfile["marker_effects_"*Mi.name*"_"*geno_names[traiti]],Mi.α[traiti]',',')
-             end
-         end
-          
-         if Mi.G.val != false
+          if Mi.G.val != false
               if mme.nModels == 1
                   writedlm(outfile["marker_effects_variances"*"_"*Mi.name],Mi.G.val',',')
               else

@@ -230,6 +230,7 @@ mutable struct MCMCinfo
     burnin
     output_samples_frequency
     output_marker_effect_samples
+    marker_trace
     printout_model_info
     printout_frequency
     single_step_analysis

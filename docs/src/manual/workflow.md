@@ -338,9 +338,48 @@ out=runMCMC(model,phenotypes)
 ---
 On line 1, MCMC samples from `runMCMC` for `x2` is saved to a file, where each row represents one sample from the MCMC.
 On line 2, a multi-trait BayesC analysis is performed with `model` and `phenotypes` as had been defined in step 1-6.
-MCMC samples for marker effects, location parameters specified on line 1, and all variance components from this analysis
-are saved every `output_samples_frequency` iterations to files.
-Set `output_marker_effect_samples=false` in `runMCMC` to skip the large marker-effect MCMC sample files while keeping final marker-effect summaries and smaller sample files such as marker-effect variances and pi. This option is not supported with `causal_structure`, because SEM post-processing requires marker-effect MCMC sample files.
+
+### Posterior draws and marker traces
+
+The first retained draw is at `burnin + output_samples_frequency`. JWAS
+rejects schedules that retain no draws before creating the output folder.
+For an ordinary fit, `chain_length` is the number of passes. Numeric and
+automatic fast blocks divide it by the block width and round down. Explicit
+block starts already count outer passes. Burn-in and both intervals below
+refer to these passes.
+
+```julia
+out = runMCMC(model, phenotypes;
+              chain_length=100_000, fast_blocks=true, burnin=48,
+              output_samples_frequency=1, marker_trace_frequency=20,
+              disk_guard_ratio=0.80)
+out["MCMC metadata"]
+```
+
+For 50,000 individuals, the automatic width is 223. This example runs 448
+outer passes, uses 400 draws for posterior summaries and writes 20 draws
+of marker effects per trait. The metadata and `MCMC_metadata.txt` report
+both counts and the estimated trace sizes in bytes.
+`marker_trace_frequency` defaults to `output_samples_frequency`.
+Set `output_marker_effect_samples=false` to skip marker-effect traces and
+keep the same posterior summaries. SEM requires paired marker and structural
+coefficient draws, so it requires marker traces with matching intervals.
+
+Marker-effect traces estimated at 1 GiB or more require
+`output_marker_effect_samples=true`. JWAS budgets 16 bytes per Float32 value
+or 26 per Float64 value including separators, plus marker headers. Actual
+file size varies. JWAS checks free space before creating the output folder,
+again after workspace setup and periodically while writing. Even with
+explicit opt-in, estimated remaining marker traces must fit within
+`disk_guard_ratio` of available space on the output disk (default 80%).
+A failed runtime check stops the fit and can leave partial sample files.
+
+BayesA and BayesB also write per-marker variances. Single-trait BayesC with
+annotations writes per-marker probabilities. These samples follow
+`output_samples_frequency` even if marker-effect traces are off. The disk
+check includes them, and metadata reports their estimated size separately
+as `estimated_marker_parameter_bytes`. Allow additional space for other
+outputs such as breeding values, summaries and a new Gram cache.
 
 For large marker panels, `runMCMC(...; fast_blocks=...)` enables the generalized BayesR3 strategy for supported model paths. `fast_blocks` can be `true`, a numeric block size, or explicit block starts such as `[1, 501, 975]`. The default block mode is the exact sequential sweep. Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism. See [BayesR3 Block Strategy](block_bayesc.md) for algorithm details and speed/memory tradeoffs.
 For standard original BayesC (`fast_blocks=false`) at very large `N` and `P`, see [Handling Large Genotype Data Without Loading the Full Matrix into Memory](large_genotype_data_streaming.md) for memory/speed tradeoffs across storage approaches.

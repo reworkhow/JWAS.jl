@@ -14,6 +14,7 @@ const BAYESR_GAMMA = Float64[0.0, 0.01, 0.1, 1.0]
 #Models
 include("types.jl")
 include("mcmc_schedule.jl")
+include("marker_traces.jl")
 include("variance_priors.jl")
 include("markers/annotation_setup.jl")
 include("build_MME.jl")
@@ -123,7 +124,9 @@ end
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
             output_folder                     = "results",
-            output_marker_effect_samples      = true,
+            output_marker_effect_samples::Union{Bool,Nothing} = nothing,
+            marker_trace_frequency::Integer    = output_samples_frequency,
+            disk_guard_ratio::Real             = 0.80,
             output_samples_for_all_parameters = false,
             ##for deprecated JWAS
             methods                         = "conventional (no markers)",
@@ -134,12 +137,16 @@ end
 
 * Markov chain Monte Carlo
     * The first `burnin` iterations are discarded at the beginning of a MCMC chain of length `chain_length`.
-    * Save MCMC samples every `output_samples_frequency` iterations, defaulting to `chain_length/1000`, to a folder `output_folder`,
-      defaulting to `results`. MCMC samples for hyperparametes (variance componets) and marker effects are saved by default.
-      Set `output_marker_effect_samples=false` to skip writing the large marker-effect sample files while keeping final
-      marker-effect summaries and smaller MCMC sample files such as marker variances and pi.
-      MCMC samples for location parametes can be saved using function `output_MCMC_samples()`. Note that saving MCMC samples too
-      frequently slows down the computation.
+    * Posterior summaries and parameter samples use every `output_samples_frequency` post-burn-in pass.
+      At least one draw must remain. The result `output["MCMC metadata"]` and `MCMC_metadata.txt`
+      give the effective pass count, retained draws, marker trace count and estimated trace bytes.
+    * `marker_trace_frequency` independently sets the interval in post-burn-in passes between
+      marker-effect samples. It defaults to `output_samples_frequency`. SEM requires matching intervals.
+      Set `output_marker_effect_samples=false` to keep marker summaries without writing effect traces.
+      By default, traces estimated at 1 GiB or more require an explicit `output_marker_effect_samples=true`.
+      Before fitting and during sampling, the remaining marker traces, including per-SNP variance
+      and pi samples, must fit within `disk_guard_ratio` (default 0.80) of available output disk space.
+      Other files, including marker variances, pi and breeding values, follow `output_samples_frequency`.
     * The `starting_value` can be provided as a vector for all location parameteres and marker effects, defaulting to `0.0`s.
       The order of starting values for location parameters and marker effects should be the order of location parameters in
       the Mixed Model Equation for all traits (This can be obtained by getNames(model)) and then markers for all traits (all
@@ -220,7 +227,9 @@ function runMCMC(mme::MME,df;
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
                 output_folder                     = "results",
-                output_marker_effect_samples      = true,
+                output_marker_effect_samples::Union{Bool,Nothing} = nothing,
+                marker_trace_frequency::Integer    = output_samples_frequency,
+                disk_guard_ratio::Real             = 0.80,
                 output_samples_for_all_parameters = false,
                 #for deprecated JWAS
                 methods                         = "conventional (no markers)",
@@ -334,7 +343,7 @@ function runMCMC(mme::MME,df;
     # Save MCMC arguments in MCMCinfo
     ############################################################################
     mme.MCMCinfo = MCMCinfo(heterogeneous_residuals,
-                   chain_length,burnin,output_samples_frequency,output_marker_effect_samples,
+                   chain_length,burnin,output_samples_frequency,output_marker_effect_samples !== false,nothing,
                    printout_model_info,printout_frequency, single_step_analysis,
                    fitting_J_vector,missing_phenotypes,
                    update_priors_frequency,outputEBV,output_heritability,prediction_equation,
@@ -353,6 +362,9 @@ function runMCMC(mme::MME,df;
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
     mme.MCMCinfo.chain_length = schedule.passes
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
+    trace = plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
+                               disk_guard_ratio, causal_structure !== false)
+    mme.MCMCinfo.marker_trace = trace
 
     mkdir(output_folder)
     printstyled("The folder $output_folder is created to save results.\n",bold=false,color=:green)
@@ -386,9 +398,6 @@ function runMCMC(mme::MME,df;
     #structure equation model
     mme.causal_structure = causal_structure
     if causal_structure != false
-        if output_marker_effect_samples == false
-            error("output_marker_effect_samples=false is not supported with causal_structure because SEM post-processing requires marker-effect MCMC samples.")
-        end
         #no missing phenotypes and residual covariance for identifiability
         mme.MCMCinfo.missing_phenotypes = false
         if !istril(causal_structure)
@@ -616,7 +625,9 @@ function runMCMC(mme::MME,df;
     mme.output["MCMC metadata"] = DataFrame(
         requested_chain_length=[chain_length], effective_passes=[schedule.passes],
         burnin=[burnin], output_samples_frequency=[output_samples_frequency],
-        retained_draws=[schedule.retained_draws])
+        retained_draws=[schedule.retained_draws], marker_trace_frequency=[trace.frequency],
+        marker_trace_draws=[trace.draws], estimated_marker_trace_bytes=[trace.estimated_bytes],
+        estimated_marker_parameter_bytes=[trace.parameter_bytes])
     for (key,value) in mme.output
       CSV.write(output_folder*"/"*replace(key," "=>"_")*".txt",value)
     end
@@ -726,6 +737,10 @@ function getMCMCinfo(mme)
     @printf("%-30s %20d\n","printout_frequency",MCMCinfo.printout_frequency)
     @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
     @printf("%-30s %20s\n","output_marker_effect_samples",MCMCinfo.output_marker_effect_samples ? "true" : "false")
+    if !isnothing(MCMCinfo.marker_trace) && MCMCinfo.marker_trace.draws > 0
+        @printf("%-30s %20d\n","marker_trace_frequency",MCMCinfo.marker_trace.frequency)
+        @printf("%-30s %20s\n","estimated marker trace size",format_bytes_human(MCMCinfo.marker_trace.estimated_bytes))
+    end
     # @printf("%-30s %20s\n","constraint",MCMCinfo.constraint ? "true" : "false")
     @printf("%-30s %19s\n","constraint on residual variance",mme.R.constraint ? "true" : "false")
     if mme.M != 0

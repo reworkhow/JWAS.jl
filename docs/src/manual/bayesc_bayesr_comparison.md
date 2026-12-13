@@ -140,7 +140,7 @@ class assignments.
 Set `output_marker_effect_samples=false` in `runMCMC` to skip writing the large
 `MCMC_samples_marker_effects_*` files. Final marker-effect summaries, including
 `Estimate`, `SD`, `Model_Frequency`, and BayesR class-frequency columns, are
-still computed. Smaller sample files such as `MCMC_samples_pi_*` and
+still computed. Sample files such as `MCMC_samples_pi_*` and
 `MCMC_samples_marker_effects_variances_*` are still written. This option is not
 supported with `causal_structure`, because SEM post-processing requires
 marker-effect MCMC sample files.
