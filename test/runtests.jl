@@ -133,6 +133,7 @@ println()
                 include(joinpath(@__DIR__, "unit", "test_binary_marker_metal.jl"))
             end
             include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
+            include(joinpath(@__DIR__, "unit", "test_random_term_variance_flags.jl"))
         end
 
         @testset "Single-step Analysis" begin
