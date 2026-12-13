@@ -8,6 +8,9 @@
 
 .vscode/
 .worktrees/
+# Resolve the package environment locally for each Julia version.
+/Manifest.toml
+/Manifest-v*.toml
 docs/build/
 docs/site/
 docs/Manifest.toml

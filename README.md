@@ -16,7 +16,16 @@ JWAS.jl is an open-source software tool written in Julia for Bayesian multiple r
 * **Examples**: [available on the JWAS wiki](https://github.com/reworkhow/JWAS.jl/wiki)
 * **Authors**: [Hao Cheng](https://qtl.rocks), [Tianjing Zhao](https://animalscience.unl.edu/faculty-staff/tianjing-zhao), [Rohan Fernando](http://www.ans.iastate.edu/people/rohan-fernando), [Dorian Garrick](http://www.massey.ac.nz/massey/expertise/profile.cfm?stref=600130)
 
+### Testing a local checkout
 
+From the repository root, install the dependencies and run the tests with the same Julia version.
+
+```sh
+julia --project=. --startup-file=no -e 'using Pkg; Pkg.instantiate()'
+julia --project=. --startup-file=no test/runtests.jl
+```
+
+Git ignores the local manifest. When switching Julia minor versions, move any existing `Manifest.toml` aside and run `Pkg.instantiate()` again so Julia resolves dependencies from `Project.toml`.
 
 ### Structure of JWAS
 
