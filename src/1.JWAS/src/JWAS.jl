@@ -662,13 +662,16 @@ function runMCMC(mme::MME,df;
     if causal_structure != false
 
         #generate the MCMC sample file for indirect and direct effect file.
-        generate_indirect_marker_effect_sample(mme.lhsVec,output_folder,causal_structure,"structure_coefficient_MCMC_samples.txt")
-        generate_overall_marker_effect_sample(mme.lhsVec,output_folder,causal_structure)
+        # The traces are named for the model's marker term, which need not be
+        # called `genotypes` (#203).
+        marker_term = (mme.M == 0 || isempty(mme.M)) ? "genotypes" : mme.M[1].name
+        generate_indirect_marker_effect_sample(mme.lhsVec,output_folder,causal_structure,"structure_coefficient_MCMC_samples.txt",marker_term)
+        generate_overall_marker_effect_sample(mme.lhsVec,output_folder,causal_structure,marker_term)
 
         # generate marker effet file for direct, indirect, and overall effect
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"direct")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"indirect")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"overall")
+        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"direct",marker_term)
+        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"indirect",marker_term)
+        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"overall",marker_term)
     end
 
     return mme.output

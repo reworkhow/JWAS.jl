@@ -184,7 +184,7 @@ end
 #  λ13    0     0]       marker1_y3 marker2_y3 ...]       λ13*marker1_y1 λ12*marker2_y1 ]
 # = Λ * [α1,α2,...] = indirect effect
 
-function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_structure,structure_coefficient_path)
+function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_structure,structure_coefficient_path,marker_name="genotypes")
 
 
     number_traits = size(causal_structure,1) # the row number of causal structure matrix is number of traits
@@ -195,10 +195,10 @@ function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_s
     io_diction  = Dict()
     # read the direct effect sample file and create indirect sample file for each trait
     for i in 1:number_traits
-        direct_file_name                   = output_folder*"/MCMC_samples_marker_effects_genotypes_"*trait_vec[i]*".txt"
+        direct_file_name                   = output_folder*"/MCMC_samples_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         direct_effect_sample[trait_vec[i]] = CSV.read(direct_file_name,DataFrame,header = true)
 
-        indirect_file_name = output_folder*"/MCMC_samples_indirect_marker_effects_genotypes_"*trait_vec[i]*".txt"
+        indirect_file_name = output_folder*"/MCMC_samples_indirect_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         io_diction[trait_vec[i]] = indirect_file_name
     end
 
@@ -253,7 +253,7 @@ end
 
 
 
-function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_structure)
+function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_structure,marker_name="genotypes")
 
     number_traits = size(causal_structure,1) # the row number of causal structure matrix is number of traits
     trait_vec     = string.(pheno_vec)       # transform the symbol to string
@@ -263,13 +263,13 @@ function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_st
     io_diction  = Dict()
     # read the direct and indirect effect sample file and create overall sample file for each trait
     for i in 1:number_traits
-        direct_file_name                   = output_folder*"/MCMC_samples_marker_effects_genotypes_"*trait_vec[i]*".txt"
+        direct_file_name                   = output_folder*"/MCMC_samples_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         direct_effect_sample[trait_vec[i]] = CSV.read(direct_file_name,DataFrame,header = true)
 
-        indirect_file_name                   = output_folder*"/MCMC_samples_indirect_marker_effects_genotypes_"*trait_vec[i]*".txt"
+        indirect_file_name                   = output_folder*"/MCMC_samples_indirect_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         indirect_effect_sample[trait_vec[i]] = CSV.read(indirect_file_name,DataFrame,header = true)
 
-        overall_file_name                 = output_folder*"/MCMC_samples_overall_marker_effects_genotypes_"*trait_vec[i]*".txt"
+        overall_file_name                 = output_folder*"/MCMC_samples_overall_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
 
         io_diction[trait_vec[i]] = overall_file_name
     end
@@ -315,14 +315,14 @@ function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_st
 
 end
 
-function generate_marker_effect(pheno_vec, output_folder,causal_structure, effect_type)
+function generate_marker_effect(pheno_vec, output_folder,causal_structure, effect_type, marker_name="genotypes")
 
     number_traits          = size(causal_structure,1) # the row number of causal structure matrix is number of traits
 
     trait_vec              = string.(pheno_vec)       # transform the symbol to string
 
     # read the marker effects file as the sample
-    sample_file            = CSV.read(output_folder*"/marker_effects_genotypes.txt",DataFrame,delim = ',',header=true,missingstring=["NA"])
+    sample_file            = CSV.read(output_folder*"/marker_effects_"*marker_name*".txt",DataFrame,delim = ',',header=true,missingstring=["NA"])
 
     #pick first two columns of sample file, since other effects file share the same column
     Trait_name_vec = sample_file[:,:Trait]
@@ -338,9 +338,9 @@ function generate_marker_effect(pheno_vec, output_folder,causal_structure, effec
     for i in 1:number_traits
 
         if effect_type == "direct"
-            current_effect_file_name = output_folder*"/MCMC_samples_marker_effects_genotypes_"*trait_vec[i]*".txt"
+            current_effect_file_name = output_folder*"/MCMC_samples_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         else
-            current_effect_file_name = output_folder*"/MCMC_samples_"* effect_type *"_marker_effects_genotypes_"*trait_vec[i]*".txt"
+            current_effect_file_name = output_folder*"/MCMC_samples_"* effect_type *"_marker_effects_"*marker_name*"_"*trait_vec[i]*".txt"
         end
 
         current_effect_file      = CSV.read(current_effect_file_name ,DataFrame,header = true)
@@ -362,7 +362,7 @@ function generate_marker_effect(pheno_vec, output_folder,causal_structure, effec
     result_df = DataFrame(Trait = Trait_name_vec,Marker_ID = Marker_ID_vec,
                             Estimate = Estimate_vec, SD = SD_vec, Model_Frequency = Model_Frequency_vec )
 
-    CSV.write(output_folder*"/"*effect_type*"_marker_effects_genotypes.txt",result_df)
+    CSV.write(output_folder*"/"*effect_type*"_marker_effects_"*marker_name*".txt",result_df)
 
 
 end
