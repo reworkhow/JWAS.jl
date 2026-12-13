@@ -85,6 +85,7 @@ end
 ################################################################################
 mutable struct RandomEffect   #Better to be a dict? key: term_array::Array{AbstractString,1}??
     term_array::Array{AbstractString,1}
+    prior_mean           # covariance before inversion at the selected precision
     Gi     #covariance matrix (multi-trait) #the "Variance" object
     GiOld  #specific for lambda version of MME (single-trait) #Variance.val has type ::Array{Float64,2}
     GiNew  #specific for lambda version of MME (single-trait) #Variance.val has type ::Array{Float64,2}

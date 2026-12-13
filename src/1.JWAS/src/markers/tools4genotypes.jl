@@ -482,7 +482,15 @@ end
 ################################################################################
 function set_marker_hyperparameters_variances_and_pi(mme::MME)
     if mme.M != 0
+        T = mme.MCMCinfo.double_precision ? Float64 : Float32
         for Mi in mme.M
+            dimension = mme.MCMCinfo.RRM !== false ? size(mme.MCMCinfo.RRM, 2) :
+                        (Mi.ntraits == 1 ? 0 : Mi.ntraits)
+            name = "Marker G for $(Mi.name)"
+            Mi.G.constraint && Mi.ntraits == 1 &&
+                throw(ArgumentError("$name constraint=true requires multiple traits."))
+            Mi.G.df = variance_df(Mi.genetic_variance.df, dimension, name, Mi.G.estimate_variance;
+                                  constraint=Mi.G.constraint)
             #(1) Pi in multi-trait analysis
             if (mme.nModels !=1 || mme.MCMCinfo.RRM != false) && Mi.π==0.0 && !(Mi.method in ["RR-BLUP","BayesL"])
                 println()
@@ -505,7 +513,9 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
                 Mi.π = Float64[0.95, 0.03, 0.015, 0.005]
             end
             #(2) marker effect variances
-            if Mi.G.val == false
+            if Mi.G.val === false
+                Mi.genetic_variance.val = checked_covariance(Mi.genetic_variance.val, dimension,
+                                                            "Genomic G for $(Mi.name)")
                 if Mi.method!="GBLUP"
                     if Mi.method in ["BayesC", "BayesR"] && Mi.annotations !== false && Mi.ntraits == 2
                         genetic2marker(Mi, Mi.annotations.snp_pi)
@@ -514,18 +524,12 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
                     end
                     println()
                     if mme.nModels != 1 || mme.MCMCinfo.RRM != false
-                      if !isposdef(Mi.G.val) #also work for scalar
-                        error("Marker effects covariance matrix is not postive definite! Please modify the argument: Pi.")
-                      end
                       println("The prior for marker effects covariance matrix is calculated from genetic covariance matrix and Π.")
                       println("The mean of the prior for the marker effects covariance matrix is:")
                       if mme.MCMCinfo.printout_model_info==true
                           Base.print_matrix(stdout,round.(Mi.G.val,digits=6))
                       end
                     else
-                      if !isposdef(Mi.G.val) #positive scalar (>0)
-                        error("Marker effects variance is negative!")
-                      end
                       if Mi.method == "BayesR"
                         println("The prior for the BayesR shared marker variance is calculated from the genetic variance and π.")
                         print("The mean of the prior for the shared marker variance is: ")
@@ -540,13 +544,9 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
                     Mi.G.val  = Mi.genetic_variance.val
                 end
             end
-            #(3) scale parameter for marker effect variance
-            if Mi.ntraits == 1 && mme.MCMCinfo.RRM == false
-                Mi.G.scale = Mi.G.val*(Mi.G.df-Mi.ntraits-1)/Mi.G.df
-            else
-                Mi.G.scale = Mi.G.val*(Mi.G.df-Mi.ntraits-1)
-            end
-            if mme.nModels == 1 && Mi.method in ["BayesA","BayesB","BayesC"] && !(Mi.π isa AbstractVector)
+            # Apply the same validation to explicit and derived marker priors.
+            prepare_variance!(Mi.G, dimension, name, T)
+            if dimension == 0 && Mi.method in ["BayesA","BayesB","BayesC"] && !(Mi.π isa AbstractVector)
                 Mi.π = fill(Float64(Mi.π), Mi.nMarkers)
             end
         end

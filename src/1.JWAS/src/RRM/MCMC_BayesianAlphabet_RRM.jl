@@ -163,14 +163,16 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
         # 2.3 Residual Variance
         ########################################################################
         mme.ROld = mme.R.val
-        mme.R.val = sample_variance(ycorr, length(ycorr), mme.R.df, mme.R.scale)
+        if mme.R.estimate_variance
+            mme.R.val = sample_variance(ycorr, length(ycorr), mme.R.df, mme.R.scale)
+        end
 
         ########################################################################
         # 2.4 Marker Effects Variance
         ########################################################################
         if mme.M != 0
            for Mi in mme.M
-               if Mi.method in ["RR-BLUP","BayesC","GBLUP"]
+               if Mi.G.estimate_variance && Mi.method in ["RR-BLUP","BayesC","GBLUP"]
                    data = (Mi.method == "BayesC" ? Mi.β : Mi.α)
                    Mi.G.val =sample_variance(data, Mi.nMarkers, Mi.G.df, Mi.G.scale, false, false)
                end

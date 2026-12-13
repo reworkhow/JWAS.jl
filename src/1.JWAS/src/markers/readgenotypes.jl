@@ -199,6 +199,8 @@ O3,0,0,2,1,1
 * Available marker `method` values are "RR-BLUP", "BayesA", "BayesB", "BayesC", "BayesR", "BayesL" (Bayesian lasso), and "GBLUP".
 * For BayesL, `estimate_variance=false` fixes the global marker variance or covariance matrix.
   JWAS still samples the local shrinkage scale of each SNP.
+* Estimated marker variances require finite `df > 2` for a single trait or a diagonal
+  constraint, and `df > 1` for joint covariance estimation.
 * In Bayesian variable selection methods, `Pi` for single-trait analyses is a number; `Pi` for multi-trait analyses is
   a dictionary such as `Pi=Dict([1.0; 1.0]=>0.7,[1.0; 0.0]=>0.1,[0.0; 1.0]=>0.1,[0.0; 0.0]=>0.1)`, defaulting to `all markers
   have effects (Pi = 0.0)` in single-trait analysis and `all markers have effects on all traits
@@ -241,6 +243,12 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
                        multi_trait_sampler::Symbol = :I,
                        copy_genotypes::Bool = method != "BayesC",
                        storage::Symbol = :dense)
+    if G !== false
+        dimension = G isa AbstractMatrix ? size(G, 1) : 0
+        G = checked_covariance(G, dimension, G_is_marker_variance ? "Marker G" : "Genomic G")
+    end
+    df isa Real && !(df isa Bool) || throw(ArgumentError("G df must be a real number."))
+    df = Float64(df)
     if !(multi_trait_sampler in (:auto, :I, :II))
         error("multi_trait_sampler must be one of :auto, :I, or :II.")
     end

@@ -26,6 +26,9 @@ end
 * Include each genotype term in every trait equation of a multi-trait model. Non-genotype terms
   may differ between trait equations.
 * The argument `estimate_variance` indicates whether to estimate the residual variance; `estimate_variance=true` is the default.
+* Estimated variances require finite `df > 2` for a single trait or a diagonal constraint,
+  and `df > 1` for a joint covariance. Fixed values must remain positive definite
+  at the precision selected for `runMCMC`.
 
 ```julia
 #single-trait
@@ -49,9 +52,6 @@ function build_model(model_equations::AbstractString,
                      ## censored, categorical traits:
                      censored_trait = false, categorical_trait = false)
 
-    if R != false && !isposdef(map(AbstractFloat,R))
-      error("The covariance matrix is not positive definite.")
-    end
     if !(typeof(model_equations)<:AbstractString) || model_equations==""
       error("Model equations are wrong.\n
       To find an example, type ?build_model and press enter.\n")
@@ -66,9 +66,11 @@ function build_model(model_equations::AbstractString,
     #e.g., ""y2 = A+B+A*B""
     modelVec   = [strip(i) for i in split(model_equations,[';','\n'],keepempty=false)]
     nModels    = size(modelVec,1)
-    if R != false && size(R,1) != nModels
-      error("The residual covariance matrix is not a ",nModels," by ",nModels," matrix.")
-    end
+    dimension = nModels == 1 ? 0 : nModels
+    R === false || (R = checked_covariance(R, dimension, "Residual R"))
+    # Automatic categorical residuals can be fixed after inspecting the responses.
+    check_df = estimate_variance && !(R === false && categorical_trait !== false)
+    df_R = variance_df(df, dimension, "Residual R", check_df; constraint)
     lhsVec     = Symbol[]    #:y, phenotypes
     modelTerms = ModelTerm[] #initialization of an array of ModelTerm outside for loop
     dict       = Dict{AbstractString,ModelTerm}()
@@ -119,13 +121,18 @@ function build_model(model_equations::AbstractString,
         genotypei.method == "BayesC" || error("multi_trait_sampler overrides are supported for BayesC only.")
         nModels > 1 || error("multi_trait_sampler overrides require multi-trait BayesC.")
       end
-      if nModels != 1
-        genotypei.G.df = genotypei.G.df + nModels
-      end
-      if genotypei.G.val != false || genotypei.genetic_variance.val != false
-        if size(genotypei.G.val,1) != nModels && size(genotypei.genetic_variance.val,1) != nModels
-          error("The genomic covariance matrix is not a ",nModels," by ",nModels," matrix.")
+      # Rebuilding a genotype must not add the inverse-Wishart offset twice.
+      G = genotypei.G
+      base_df = genotypei.genetic_variance.df
+      if nModels > 1
+        G.df = variance_df(base_df, nModels, "G for $term_symbol", G.estimate_variance;
+                           constraint=G.constraint)
+        for prior in (G, genotypei.genetic_variance)
+          prior.val === false || (prior.val = checked_covariance(prior.val, nModels, "G for $term_symbol"))
         end
+      else
+        # A random regression can specify a coefficient covariance at run time.
+        G.df = base_df
       end
       push!(genotypes, genotypei)
     end
@@ -135,21 +142,11 @@ function build_model(model_equations::AbstractString,
   filter!(x->x[2].random_type != "genotypes",dict)    #remove "genotypes" from dict
   
 
-  #set scale and df for residual variance
-  if nModels == 1
-    scale_R = R*(df - 2)/df
-    df_R    = df 
-  else
-    scale_R = R*(df - 1)
-    df_R    = df + nModels
-  end
-  
-  #initialize mme
-  mme = MME(nModels,modelVec,modelTerms,dict,lhsVec, 
-            Variance(R==false ? R : Float32.(R), #val
-                     Float32(df_R),              #df
-                     R==false ? R : scale_R,     #scale
-                     estimate_variance, estimate_scale, constraint))
+  # Retain the supplied precision until runMCMC selects the sampler precision.
+  scale_R = R === false || !estimate_variance ? false :
+            variance_scale(R, constraint ? Float64(df) : df_R, "Residual R"; constraint)
+  mme = MME(nModels,modelVec,modelTerms,dict,lhsVec,
+            Variance(R, df_R, scale_R, estimate_variance, estimate_scale, constraint))
   if length(genotypes) != 0
     mme.M = genotypes #add genotypes into mme
   end

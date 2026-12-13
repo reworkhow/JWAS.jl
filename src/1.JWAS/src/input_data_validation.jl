@@ -41,7 +41,7 @@ function errors_args(mme)
                 println("BayesA is equivalent to BayesB with known π=0. BayesB with known π=0 runs.")
             end
             if Mi.method == "GBLUP"
-                if Mi.genetic_variance.val == false && Mi.G.val != false
+                if Mi.genetic_variance.val === false && Mi.G.val !== false
                     error("Please provide values for the genetic variance for GBLUP analysis")
                 end
                 if mme.MCMCinfo.single_step_analysis == true
@@ -323,7 +323,7 @@ function set_default_priors_for_variance_components(mme,df)
   #genetic variance or marker effect variance
   if mme.M!=0
     for Mi in mme.M
-      if Mi.G.val == false && Mi.genetic_variance.val == false
+      if Mi.G.val === false && Mi.genetic_variance.val === false
           printstyled("Prior information for genomic variance is not provided and is generated from the data.\n",bold=false,color=:green)
           if mme.nModels==1 && mme.MCMCinfo.RRM == false
               Mi.genetic_variance.val = varg[1,1]
@@ -336,21 +336,19 @@ function set_default_priors_for_variance_components(mme,df)
     end
   end
   #residual effects
-  if mme.nModels==1 && isposdef(mme.R.val) == false #single-trait
+  if mme.nModels==1 && mme.R.val === false #single-trait
     printstyled("Prior information for residual variance is not provided and is generated from the data.\n",bold=false,color=:green)
     is_categorical_or_binary_trait = mme.traits_type==["categorical"] || mme.traits_type==["categorical(binary)"]
     mme.R.val = mme.ROld = is_categorical_or_binary_trait ? 1.0 : vare[1,1]  #residual variance known to be 1.0 in single trait categorical analysis
-    mme.R.scale = mme.R.val*(mme.R.df-2)/mme.R.df
     if is_categorical_or_binary_trait
         mme.R.estimate_variance = false #for single categorical or binary trait, do not need to sample R because it is fixed to 1.0
     end
-  elseif mme.nModels>1 && isposdef(mme.R.val) == false #multi-trait
+  elseif mme.nModels>1 && mme.R.val === false #multi-trait
     printstyled("Prior information for residual variance is not provided and is generated from the data.\n",bold=false,color=:green)
     binary_trait_index = findall(x -> x == "categorical(binary)", mme.traits_type)
     num_binary_trait = length(binary_trait_index)
     vare[binary_trait_index,binary_trait_index]=I(num_binary_trait) #for multiple binary traits, their vare=I
     mme.R.val = mme.ROld = vare
-    mme.R.scale = mme.R.val*(mme.R.df - mme.nModels - 1)
     if num_binary_trait == mme.nModels # all traits are binary
         mme.R.constraint = true 
         mme.R.estimate_variance = false #if all traits are binary, do not need to sample R because it is fixed to I
@@ -359,7 +357,7 @@ function set_default_priors_for_variance_components(mme,df)
   #random effects
   if length(mme.rndTrmVec) != 0
     for randomEffect in mme.rndTrmVec
-      if isposdef(randomEffect.Gi.val) == false
+      if randomEffect.Gi.val === false
         printstyled("Prior information for random effect variance is not provided and is generated from the data.\n",bold=false,color=:green)
         myvarout  = [split(i,":")[1] for i in randomEffect.term_array] #e.g., ["y1:x2","y2:x2"] -> ["y1","y2"]
         myvarin   = string.(mme.lhsVec) #e.g., ["y1","y2","y3"]
@@ -369,8 +367,7 @@ function set_default_priors_for_variance_components(mme,df)
         else
             G = diagm(Zdesign*diag(vare))
         end
-        randomEffect.Gi.val = randomEffect.GiOld.val = randomEffect.GiNew.val = Symmetric(inv(G))
-        randomEffect.Gi.scale = randomEffect.GiOld.scale = randomEffect.GiNew.scale = G*(randomEffect.Gi.df-length(randomEffect.term_array)-1)
+        initialize_random_covariance!(randomEffect, G, Float64)
         if randomEffect.randomType == "A"
           mme.Gi = randomEffect.Gi.val
           mme.scalePed = randomEffect.Gi.scale
@@ -537,38 +534,3 @@ function init_mixed_model_equations(mme,df,starting_value)
         end
     end
 end
-
-
-#multi-trait constraint on R: modify df and scale for residual variance
-function R_constraint!(mme)
-    #print
-    printstyled("Constraint on residual variance-covariance matrix (i.e., zero covariance)\n",bold=false,color=:green)
-    #check
-    if mme.nModels == 1 && mme.R.constraint==true
-        error("constraint==true is for multi-trait only")
-    end
-    #modify df and scale
-    mme.R.df    = mme.R.df - mme.nModels
-    mme.R.scale = Diagonal(mme.R.scale/(mme.R.df - 1))*(mme.R.df-2)/mme.R.df #Diagonal(R_prior_mean)*(ν-2)/ν, a diagonal matrix
-end
-
-#multi-trait constraint on G: modify df and scale for marker effect variance
-function G_constraint!(mme)
-    if length(mme.M) > 0
-        for Mi in mme.M
-            #print
-            geno_name = Mi.name
-            printstyled("Constraint on marker effect variance-covariance matrix (i.e., zero covariance) for $geno_name \n",bold=false,color=:green)
-            #check
-            if mme.nModels == 1 && Mi.G.constraint==true
-                error("constraint==true is for multi-trait only")
-            end
-            #modify df and scale
-            Mi.G.df    = Mi.G.df - mme.nModels
-            Mi.G.scale = Diagonal(Mi.G.scale/(Mi.G.df - 1))*(Mi.G.df-2)/Mi.G.df #a diagonal matrix
-        end
-    end
-end
-
-
-#TO-DO: multi-trait constraint on non-genetic random effects: modify df and scale

@@ -24,7 +24,7 @@ using Test, JWAS, DataFrames, CSV, JWAS.Datasets
 
     @testset "Invalid covariance matrix for random effect" begin
         model = build_model("y1 = intercept + x1", 1.0)
-        @test_throws ErrorException set_random(model, "x1", -0.5)
+        @test_throws r"Random-effect G.*x1.*positive definite" set_random(model, "x1", -0.5)
     end
 end
 

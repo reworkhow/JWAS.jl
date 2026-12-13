@@ -126,6 +126,7 @@ println()
 
         @testset "Input Validation" begin
             include(joinpath(@__DIR__, "unit", "test_input_validation.jl"))
+            include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
         end
 
         @testset "Single-step Analysis" begin
@@ -367,13 +368,13 @@ println()
         @testset "Edge Cases" begin
             @testset "Invalid residual variance" begin
                 # Negative variance should error
-                @test_throws ErrorException build_model("y = intercept", -1.0)
+                @test_throws r"Residual R.*positive" build_model("y = intercept", -1.0)
             end
             
             @testset "Invalid covariance matrix" begin
                 # Non-positive definite matrix should error
                 R = [1.0 2.0; 2.0 1.0]  # Not positive definite
-                @test_throws ErrorException build_model("y1 = intercept\ny2 = intercept", R)
+                @test_throws r"Residual R.*positive definite" build_model("y1 = intercept\ny2 = intercept", R)
             end
             
             @testset "Missing phenotype handling" begin

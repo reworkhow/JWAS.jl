@@ -302,6 +302,30 @@ set_random(model,"ID dam",pedigree,G2) #G2 is optional
 On line 1, the `x2` class effect is defined as random with variance `G1`(a 2x2 matrix). On line 2, direct genetic effects and
 maternal genetic effects are fitted as `ID` and `dam` with `G2` (a 4x4 matrix) and the inverse of the numerator relationship matrix defined from pedigree. In Bayesian analysis, `G1` and `G2` are the means for the priors assigned for the variances with degree of freedom `df`, defaulting to 4.0. If `G1` or `G2` is not provided, a value is calculated from responses (phenotypes).
 
+### Variance priors and fixed values
+
+When JWAS estimates a variance component, the input specifies its prior mean.
+The default `df=4.0` works for all of the following priors. The bounds apply to
+the finite `df` you supply, before JWAS adds any covariance dimensions.
+
+| Estimated component | Required `df` |
+| --- | --- |
+| Single-trait residual or marker variance | Greater than 2 |
+| Independent trait variances with `constraint=true` | Greater than 2 |
+| Joint residual, marker, or random regression coefficient covariance | Greater than 1 |
+| Random effects added with `set_random`, including a single term | Greater than 1 |
+
+For example, `model = build_model("y = intercept + herd", 1.0; estimate_variance=false)`
+fixes the residual variance at 1. You can still estimate the herd variance with
+`set_random(model, "herd", 0.5)`. Each component has its own estimation setting.
+The prior-mean bounds on `df` apply only to components being estimated.
+
+Supply positive scalar variances or finite, symmetric, positive definite
+covariance matrices. Omit the argument to request a phenotype-based default.
+An explicit zero is invalid. If rounding makes a covariance singular in
+`Float32`, JWAS stops before sampling. For dense data, a matrix that remains
+positive definite in `Float64` can be used with `double_precision=true`.
+
 ## Step 6: Run Bayesian Analysis
 ```julia
 outputMCMCsamples(model,"dam")

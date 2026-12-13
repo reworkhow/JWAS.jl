@@ -132,6 +132,7 @@ end
 #Futher update is needed
 function sampleVCs(mme::MME,sol::Union{Array{Float64,1},Array{Float32,1}})
     for random_term in mme.rndTrmVec
+      random_term.Gi.estimate_variance || continue
       term_array = random_term.term_array
       myI        = SparseMatrixCSC{mme.MCMCinfo.double_precision ? Float64 : Float32}(I, mme.modelTermDict[term_array[1]].nLevels, mme.modelTermDict[term_array[1]].nLevels)
       Vi         = (random_term.Vinv!=0) ? random_term.Vinv : myI

@@ -9,6 +9,8 @@
   variances **G**.
 * **G** is the mean for the prior assigned for the variance with degree of freedom **df**, defaulting to 4.0.
   If **G** is not provided, a value is calculated from responses (phenotypes).
+* Estimated random-effect covariances require finite df > 1, including for one term.
+  JWAS adds the number of terms to the inverse-Wishart degrees of freedom.
 
 
 ```julia
@@ -62,6 +64,8 @@ end
 * set variables as random effects, defaulting to i.i.d effects, with variances **G**.
 * **G** is the mean for the prior assigned for the variance with degree of freedom **df**, defaulting to 4.0.
   If **G** is not provided, a value is calculated from responses (phenotypes).
+* Estimated random-effect covariances require finite df > 1, including for one term.
+  JWAS adds the number of terms to the inverse-Wishart degrees of freedom.
 * the random effects are assumed to be i.i.d by default and it can be defined with any
   (inverse of) covariance structure **Vinv** with its index (row names) provided by **names**.
 
@@ -97,14 +101,11 @@ function set_random(mme::MME,randomStr::AbstractString,G=false;Vinv=0,names=[],d
     ############################################################################
     #Pre-Check
     ############################################################################
-    if  G != false && !isposdef(G)
-        error("The covariance matrix is not positive definite.")
-    elseif G != false && typeof(G)<:Number ##single variable single-trait, convert scalar G to 1x1 matrix
-      G=reshape([G],1,1)
+    if G !== false && G isa Real
+      G = reshape([G], 1, 1)
     end
-    names   = string.(names)
-    df      = Float32(df)
-    
+    names = string.(names)
+
     if constraint != false #check constraint
       error("Constraint for variance of random term is not supported now.")
     end
@@ -137,6 +138,9 @@ function set_random(mme::MME,randomStr::AbstractString,G=false;Vinv=0,names=[],d
     ############################################################################
     #Set type of model terms
     ############################################################################
+    label = "Random-effect G for $randomStr"
+    df = variance_df(df, length(res), label, estimate_variance)
+    G === false || (G = checked_covariance(G, length(res), label))
     modelTerms = [mme.modelTermDict[trm] for trm in res]
     if typeof(Vinv)==PedModule.Pedigree
       [trm.random_type = "A" for trm in modelTerms]
@@ -150,25 +154,11 @@ function set_random(mme::MME,randomStr::AbstractString,G=false;Vinv=0,names=[],d
       #names will be obtained from observed data
     end
     ############################################################################
-    #Covariance among effects for the same individual
-    ############################################################################
-    if G != false && length(res) != size(G,1)
-      error("Dimensions must match. The covariance matrix (G) should be a ",length(res)," x ",length(res)," matrix.\n")
-    end
-    #Gi            : multi-trait;
-    #GiOld & GiNew : single-trait, allow multiple correlated effects in single-trait
-    Gi = GiOld = GiNew = (G == false ? false : Symmetric(inv(Float32.(G))))
-    ############################################################################
     #return random_effct type
     ############################################################################
     if typeof(Vinv)==PedModule.Pedigree
       Vinv  = PedModule.AInverse(mme.ped)
       mme.pedTrmVec = res
-      mme.Gi = Gi
-      ν, k  = Float32(df), size(mme.pedTrmVec,1)
-      νG0   = ν + k
-      df_polygenic = νG0 #final df for this inverse wisahrt
-      scale_polygenic  = G*(df_polygenic - k - 1)
       random_type = "A"
     elseif Vinv != 0
       random_type = "V"
@@ -178,17 +168,29 @@ function set_random(mme::MME,randomStr::AbstractString,G=false;Vinv=0,names=[],d
     else
       random_type = "I"
     end
-    term_array   = res
-    df           = random_type == "A" ? df_polygenic : df+length(term_array)
-    scale        = random_type == "A" ? scale_polygenic : G*(df-length(term_array)-1)  #G*(df-2)/df #from inv χ to inv-wishat
-    Vinv         = Float32.(Vinv)
-    Gi_struct = Variance(Gi, df, scale, estimate_variance, estimate_scale, constraint)
-    GiOld_struct = deepcopy(Gi_struct)
-    GiNew_struct = deepcopy(Gi_struct)
-    randomEffect = RandomEffect(term_array,Gi_struct,GiOld_struct,GiNew_struct, Vinv,names,random_type)
+    Vinv = Float32.(Vinv)
+    Gi = Variance(false, df, false, estimate_variance, estimate_scale, constraint)
+    randomEffect = RandomEffect(res, G, Gi, deepcopy(Gi), deepcopy(Gi), Vinv, names, random_type)
+    G === false || initialize_random_covariance!(randomEffect, G, Float64)
+    random_type == "A" && (mme.Gi = Gi.val)
     push!(mme.rndTrmVec,randomEffect)
     nothing
 end
+
+function initialize_random_covariance!(term, G, T)
+    label = "Random-effect G for $(join(term.term_array, ", "))"
+    n = length(term.term_array)
+    covariance = checked_covariance(G, n, label, T)
+    precision = checked_covariance(inv(Symmetric(covariance)), n, "Inverse of $label", T)
+    scale = term.Gi.estimate_variance ? variance_scale(covariance, term.Gi.df, label, T) : false
+    term.prior_mean = G
+    for prior in (term.Gi, term.GiOld, term.GiNew)
+        prior.val = precision
+        prior.scale = scale
+    end
+    return nothing
+end
+
 ################################################################################
 #ADD TO MIXED MODEL EQUATIONS FOR THE RANDOM EFFECTS PARTS
 ################################################################################

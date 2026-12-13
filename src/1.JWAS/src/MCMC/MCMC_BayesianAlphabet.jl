@@ -63,15 +63,17 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 Mi.G.val        = fill(Mi.G.val,Mi.nMarkers) #a scalar in BayesC but a vector in BayeB
             end
             if Mi.method=="BayesL"         #in the MTBayesLasso paper
-                if mme.nModels == 1
-                    Mi.G.val   /= 8           #mme.M.G.val is the scale Matrix, Sigma
-                    Mi.G.scale /= 8
-                    gammaDist  = Gamma(1, 8) #8 is the scale parameter of the Gamma distribution (1/8 is the rate parameter)
-                else
-                    Mi.G.val         /= 4*(Mi.ntraits+1)
-                    Mi.G.scale     /= 4*(Mi.ntraits+1)
-                    gammaDist     = Gamma((Mi.ntraits+1)/2, 8) #8 (1/8): the scale (rate) parameter
+                # The local scale has mean 4*(ntraits+1). Check the global
+                # covariance again after division, which can underflow.
+                T = mme.MCMCinfo.double_precision ? Float64 : Float32
+                dimension = Mi.ntraits == 1 ? 0 : Mi.ntraits
+                Mi.G.val = checked_covariance(Mi.G.val / (4 * (Mi.ntraits + 1)),
+                                              dimension, "BayesL global G for $(Mi.name)", T)
+                if Mi.G.estimate_variance
+                    Mi.G.scale = variance_scale(Mi.G.val, Mi.G.df, "BayesL G for $(Mi.name)", T;
+                                                constraint=Mi.G.constraint)
                 end
+                gammaDist = Gamma((Mi.ntraits + 1)/2, 8)
                 Mi.gammaArray = rand(gammaDist,Mi.nMarkers)
             end
             if Mi.method=="GBLUP"
@@ -358,11 +360,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
         # 3.1 Variance of Non-marker Random Effects
         # e.g, i.i.d; polygenic effects (pedigree)
         ########################################################################
-        if length(mme.rndTrmVec)>0
-            if mme.rndTrmVec[1].Gi.estimate_variance == true
-                sampleVCs(mme,mme.sol)
-            end
-        end
+        isempty(mme.rndTrmVec) || sampleVCs(mme,mme.sol)
         ########################################################################
         # 3.2 Residual Variance
         ########################################################################

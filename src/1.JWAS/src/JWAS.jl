@@ -13,6 +13,7 @@ const BAYESR_GAMMA = Float64[0.0, 0.01, 0.1, 1.0]
 
 #Models
 include("types.jl")
+include("variance_priors.jl")
 include("markers/annotation_setup.jl")
 include("build_MME.jl")
 include("random_effects.jl")
@@ -350,6 +351,10 @@ function runMCMC(mme::MME,df;
     check_outputID(mme)    #check individual of interest for prediction
     df_whole,train_index = make_dataframes(df,mme)
     set_default_priors_for_variance_components(mme,df_whole)  #check priors (set default priors)
+    T = double_precision ? Float64 : Float32
+    causal_structure !== false && (mme.R.constraint = true)
+    prepare_variance!(mme.R, mme.nModels == 1 ? 0 : mme.nModels, "Residual R", T)
+    mme.ROld = mme.R.val
 
     if mme.M!=0
         if single_step_analysis == true
@@ -410,7 +415,6 @@ function runMCMC(mme::MME,df;
         end
         #no missing phenotypes and residual covariance for identifiability
         mme.MCMCinfo.missing_phenotypes = false
-        mme.R.constraint = true
         if !istril(causal_structure)
             error("The causal structue needs to be a lower triangular matrix.")
         end
@@ -445,25 +449,16 @@ function runMCMC(mme::MME,df;
                 if Mi.storage_mode == :dense
                     Mi.genotypes = tofloat64_if_needed(Mi.genotypes)
                 end
-                Mi.G.val     = tofloat64_if_needed(Mi.G.val)
                 Mi.α         = tofloat64_if_needed(Mi.α)
             end
         end
         for random_term in mme.rndTrmVec
             random_term.Vinv      = tofloat64_if_needed(random_term.Vinv)
-            random_term.GiOld.val = tofloat64_if_needed(random_term.GiOld.val)
-            random_term.GiNew.val = tofloat64_if_needed(random_term.GiNew.val)
-            random_term.Gi.val    = tofloat64_if_needed(random_term.Gi.val)
         end
-        mme.Gi = tofloat64_if_needed(mme.Gi)
     end
-
-    #constraint on covariance matrix
-    if mme.R.constraint==true
-        R_constraint!(mme) #modify mme.R.df and mme.R.scale; scale is a diagonal matrix
-    end
-    if mme.M != 0 && mme.M[1].G.constraint==true
-        G_constraint!(mme) #modify Mi.G.df and Mi.G.scale; scale is a diagonal matrix
+    for term in mme.rndTrmVec
+        initialize_random_covariance!(term, term.prior_mean, T)
+        term.randomType == "A" && (mme.Gi = term.Gi.val)
     end
 
     ############################################################################
