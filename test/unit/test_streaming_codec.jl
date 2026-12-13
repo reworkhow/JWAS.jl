@@ -26,8 +26,8 @@ end
                                                           quality_control=true,
                                                           center=true,
                                                           missing_value=9.0)
-                @test isfile(prefix * ".jgb2")
                 @test isfile(prefix * ".meta")
+                @test isfile(JWAS._read_streaming_manifest(prefix * ".meta")["data_path"])
 
                 dense = get_genotypes("geno_missing.csv", 1.0;
                                       separator=',',

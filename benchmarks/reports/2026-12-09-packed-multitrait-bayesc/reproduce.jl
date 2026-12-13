@@ -63,7 +63,7 @@ function import_genotypes(prefix, dense)
     G = Float64[0.009 0.004; 0.004 0.011]
     pi = Dict([0.0, 0.0] => 0.65, [1.0, 0.0] => 0.12,
               [0.0, 1.0] => 0.11, [1.0, 1.0] => 0.12)
-    nmarkers = countlines(prefix * ".markerid.txt")
+    nmarkers = parse(Int, JWAS._read_streaming_manifest(prefix * ".meta")["nMarkers"])
     ann = hcat(Float64.(isodd.(1:nmarkers)), collect(range(-0.5, 0.5; length=nmarkers)))
     priors = (; method="BayesC", Pi=pi, annotations=ann, G_is_marker_variance=true,
               multi_trait_sampler=:I)
@@ -247,8 +247,8 @@ function main(out)
             flush(stdout)
         end
         comparisons, sample = compare(root)
-        packed_bytes = sum(filesize, filter(path -> startswith(basename(path), "packed."),
-                                             readdir(panel; join=true)))
+        packed_bytes = sum(isdir(path) ? logical_bytes(path) : filesize(path)
+                           for path in readdir(panel; join=true) if startswith(basename(path), "packed."))
         resources = DataFrame([(; dense_genotype_bytes=PEOPLE*MARKERS*sizeof(Float32),
                                   genotype_csv_bytes=filesize(joinpath(panel, "genotypes.csv")),
                                   packed_bytes,

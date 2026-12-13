@@ -163,3 +163,165 @@ end
         end
     end
 end
+
+@testset "Packed publication and generation integrity" begin
+    mktempdir() do dir
+        first_csv = joinpath(dir, "first.csv")
+        second_csv = joinpath(dir, "second.csv")
+        write(first_csv, "ID,m1,m2\na1,0,1\na2,1,0\na3,2,1\na4,0,2\n")
+        write(second_csv, "ID,n1,n2\nb1,2,1\nb2,2,0\nb3,0,1\nb4,1,2\n")
+
+        function check_panel(path, first)
+            backend = JWAS.load_streaming_backend(path)
+            try
+                @test backend.obsID == (first ? ["a1","a2","a3","a4"] : ["b1","b2","b3","b4"])
+                @test backend.markerID == (first ? ["m1","m2"] : ["n1","n2"])
+                values = JWAS.decode_marker!(zeros(Float32, 4), backend, 1)
+                @test values == (first ? [0,1,2,0] : [2,2,0,1])
+                @test backend.marker_means[1] == sum(values) / 4
+                @test backend.xpRinvx[1] == dot(values, values)
+            finally
+                JWAS.close_streaming_backend!(backend)
+            end
+        end
+
+        for mode in (:dense, :lowmem)
+            @testset "Publishing $mode" begin
+                prefix = joinpath(dir, string(mode))
+                prepare(file; kwargs...) = JWAS.prepare_streaming_genotypes(file;
+                    output_prefix=prefix, conversion_mode=mode, center=false, kwargs...)
+                @test prepare(first_csv) == prefix
+                manifest = prefix * ".meta"
+                original = read(manifest)
+                old = JWAS._read_streaming_manifest(manifest)
+                @test old["version"] == "2"
+                for path in (prefix, manifest, prefix * ".jgb2", old["data_path"])
+                    check_panel(path, true)
+                end
+
+                # A correct byte count alone cannot detect an exchanged file.
+                for (key, _) in JWAS._PACKED_FILES
+                    path = old[key]
+                    bytes = read(path)
+                    altered = copy(bytes)
+                    altered[1] ⊻= 0x01
+                    write(path, altered)
+                    @test_throws r"checksum" JWAS.load_streaming_backend(prefix)
+                    write(path, bytes)
+                end
+                changed = copy(old)
+                changed["centered"] = "1"
+                JWAS._write_streaming_manifest(manifest, collect(changed))
+                @test_throws r"checksum" JWAS.load_streaming_backend(prefix)
+                write(manifest, original)
+
+                before = readdir(dir)
+                @test_throws r"Insufficient disk" prepare(second_csv; disk_guard_ratio=1e-12)
+                @test read(manifest) == original
+                @test readdir(dir) == before
+                check_panel(prefix, true)
+
+                reader = JWAS.load_streaming_backend(prefix)
+                try
+                    prepare(second_csv)
+                    new = JWAS._read_streaming_manifest(manifest)
+                    @test new["generation"] != old["generation"]
+                    @test !isdir(dirname(old["data_path"]))
+                    check_panel(prefix, false)
+                    # A reader holding an open handle still sees all of A.
+                    @test JWAS.decode_marker!(zeros(Float32, 4), reader, 1) == [0,1,2,0]
+                    @test reader.obsID[1] == "a1"
+                finally
+                    JWAS.close_streaming_backend!(reader)
+                end
+            end
+        end
+
+        prefix = joinpath(dir, "shared")
+        manifest = prefix * ".meta"
+        JWAS.prepare_streaming_genotypes(first_csv; output_prefix=prefix, center=false)
+        original = read(manifest)
+        source = JWAS._read_streaming_manifest(joinpath(dir, "dense.meta"))
+        function stage_second(staged, interrupt_after=nothing)
+            for (key, suffix) in JWAS._PACKED_FILES
+                cp(source[key], staged * suffix)
+                key == interrupt_after && error("interrupted staging")
+            end
+            return JWAS._packed_manifest(staged, 4, 2, 2, false, parse(Float64, source["sum2pq"]))
+        end
+
+        @testset "Interrupted and competing writers" begin
+            before = readdir(dir)
+            first_meta = JWAS._read_streaming_manifest(manifest)
+            original_calls = read(first_meta["data_path"])
+            replacement_calls = read(source["data_path"])
+            @test length(original_calls) == length(replacement_calls)
+            @test original_calls != replacement_calls
+            write(first_meta["data_path"], replacement_calls)
+            @test_throws r"checksum" JWAS.load_streaming_backend(prefix)
+            write(first_meta["data_path"], original_calls)
+
+            for (key, _) in JWAS._PACKED_FILES
+                @test_throws r"interrupted staging" JWAS._publish_packed_generation!(
+                    staged -> stage_second(staged, key), prefix)
+                @test read(manifest) == original
+                @test readdir(dir) == before
+            end
+            @test_throws r"interrupted publication" JWAS._publish_packed_generation!(
+                stage_second, prefix; replace_manifest=(_, _) -> error("interrupted publication"))
+            @test read(manifest) == original
+            @test readdir(dir) == before
+            check_panel(prefix, true)
+
+            function competing_writer(pending, dest)
+                check_panel(prefix, true)
+                @test_throws r"publication lock" JWAS._publish_packed_generation!(stage_second, prefix)
+                @test read(manifest) == original
+                JWAS._replace_packed_manifest(pending, dest)
+                check_panel(prefix, false)
+            end
+            JWAS._publish_packed_generation!(stage_second, prefix; replace_manifest=competing_writer)
+            @test !ispath(manifest * ".lock")
+            check_panel(prefix, false)
+
+            function interrupted_after_rename(pending, dest)
+                JWAS._replace_packed_manifest(pending, dest)
+                throw(InterruptException())
+            end
+            before = read(manifest)
+            @test_throws InterruptException JWAS._publish_packed_generation!(
+                stage_second, prefix; replace_manifest=interrupted_after_rename)
+            @test !ispath(manifest * ".lock")
+            @test read(manifest) != before
+            check_panel(prefix, false)
+        end
+
+        @testset "A copied manifest cannot retire a different prefix" begin
+            alias = joinpath(dir, "shared-copy")
+            other = alias * ".jwas-other"
+            JWAS.prepare_streaming_genotypes(first_csv; output_prefix=other, center=false)
+            cp(other * ".meta", alias * ".meta")
+            JWAS._publish_packed_generation!(stage_second, alias)
+            check_panel(other, true)
+            check_panel(alias, false)
+        end
+
+        @testset "Legacy manifests and payloads remain usable" begin
+            legacy = joinpath(dir, "legacy")
+            meta = copy(source)
+            meta["version"] = "1"
+            for (key, suffix) in JWAS._PACKED_FILES
+                meta[key] = legacy * suffix
+                cp(source[key], meta[key])
+            end
+            filter!(kv -> first(kv) ∉ ("generation", "owner_prefix") && !endswith(first(kv), "_sha256"), meta)
+            JWAS._write_streaming_manifest(legacy * ".meta", collect(meta))
+            for path in (legacy, legacy * ".meta", legacy * ".jgb2")
+                check_panel(path, false)
+            end
+            JWAS.prepare_streaming_genotypes(first_csv; output_prefix=legacy, center=false)
+            check_panel(legacy, true)
+            @test read(legacy * ".jgb2") == read(source["data_path"])
+        end
+    end
+end

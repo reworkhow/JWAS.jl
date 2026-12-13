@@ -48,12 +48,11 @@ This step reads the text file and writes a packed backend. It runs once, before 
 
 For large data, prefer `:lowmem`/`:auto` with appropriate `tmpdir`.
 
-**Output files:**
-
-- `prefix.jgb2` — binary file containing 2-bit packed genotypes (0, 1, 2, missing) in marker-major layout; four individuals per byte
-- `prefix.meta` — manifest (nObs, nMarkers, paths, etc.)
-- `prefix.obsid.txt`, `prefix.markerid.txt` — individual and marker IDs
-- `prefix.mean.f32`, `prefix.xpRinvx.f32`, `prefix.afreq.f32` — precomputed values
+Both conversion modes write the data and metadata together in a new directory.
+The last step publishes `prefix.meta` in one atomic rename. Use the returned
+`prefix` to open the current dataset. Its directory contains the packed calls
+(`packed.jgb2`), individual and marker IDs, selected columns, precomputed
+statistics and a copy of the manifest.
 
 After QC, markers are stored in column order. For 50 individuals, each marker occupies 13 bytes
 (two bits per individual, rounded up to a whole byte).
@@ -62,8 +61,8 @@ After QC, markers are stored in column order. For 50 individuals, each marker oc
 
 Instead of loading a dense N×P matrix, this step:
 
-1. **Reads** the manifest (the `prefix.meta` file: a small text file listing paths to the packed data and metadata such as nObs, nMarkers, stride_bytes, centered) and validates file sizes.
-2. **Opens** the `.jgb2` file for reading.
+1. **Reads** `prefix.meta` and checks the dimensions and file sizes.
+2. **Verifies** the SHA-256 checksums for new datasets and keeps the validated `.jgb2` file open.
 3. **Loads** metadata into memory: means, xpRinvx, allele frequencies, IDs.
 4. **Creates** a `Genotypes` struct with:
    - `genotypes` = empty matrix (no dense X)

@@ -1,3 +1,5 @@
+import SHA
+
 """
     Packed2BitBackend
 
@@ -38,27 +40,11 @@ function _write_f32_vector(path::AbstractString, values::AbstractVector{Float32}
     return nothing
 end
 
-function _read_f32_vector(path::AbstractString, n::Int)
-    vals = Vector{Float32}(undef, n)
-    open(path, "r") do io
-        read!(io, vals)
-    end
-    return vals
-end
-
 function _write_i32_vector(path::AbstractString, values::AbstractVector{<:Integer})
     open(path, "w") do io
         write(io, Int32.(values))
     end
     return nothing
-end
-
-function _read_i32_vector(path::AbstractString, n::Int)
-    vals = Vector{Int32}(undef, n)
-    open(path, "r") do io
-        read!(io, vals)
-    end
-    return vals
 end
 
 function _write_string_lines(path::AbstractString, values::Vector{String})
@@ -68,10 +54,6 @@ function _write_string_lines(path::AbstractString, values::Vector{String})
         end
     end
     return nothing
-end
-
-function _read_string_lines(path::AbstractString)
-    return filter(!isempty, readlines(path))
 end
 
 function _write_streaming_manifest(path::AbstractString, entries::Vector{Pair{String,String}})
@@ -370,7 +352,7 @@ function _write_row_major_spool!(file::AbstractString,
                 if j != nmarkers_all
                     error("Row $rows_seen has $j marker columns but expected $nmarkers_all.")
                 end
-                write(out_io, packed_row)
+                write(out_io, packed_row) == row_stride || error("Incomplete packed spool write.")
             end
             finish!(prog)
         end
@@ -442,7 +424,8 @@ function _transpose_row_major_to_marker_major!(rowmajor_path::AbstractString,
                         g = marker_start + mj - 1
                         dest_start = (g - 1) * marker_stride + byte_start
                         seek(out_io, dest_start - 1)
-                        write(out_io, view(tile_packed, mj, 1:packed_row_bytes_this_tile))
+                        bytes = write(out_io, view(tile_packed, mj, 1:packed_row_bytes_this_tile))
+                        bytes == packed_row_bytes_this_tile || error("Incomplete packed tile write.")
                     end
                 end
             end
@@ -451,9 +434,133 @@ function _transpose_row_major_to_marker_major!(rowmajor_path::AbstractString,
     return marker_stride
 end
 
-function _safe_rm(path::AbstractString)
-    if isfile(path)
-        rm(path; force=true)
+const _PACKED_FILES = (
+    "data_path" => ".jgb2", "obs_path" => ".obsid.txt", "marker_path" => ".markerid.txt",
+    "selected_path" => ".selected.i32", "mean_path" => ".mean.f32",
+    "xp_path" => ".xpRinvx.f32", "afreq_path" => ".afreq.f32",
+)
+
+# A generation is private until its manifest is installed. The nonce is
+# allocated by mktempdir, so concurrent converters never share writable files.
+function _packed_manifest(prefix, nobs, nmarkers, nmarkers_all, center, sum2pq)
+    return [
+        "version" => "2",
+        "generation" => basename(dirname(prefix)),
+        "nObs" => string(nobs),
+        "nMarkers" => string(nmarkers),
+        "nMarkersAll" => string(nmarkers_all),
+        "stride_bytes" => string(cld(nobs, 4)),
+        "centered" => string(Int(center)),
+        "sum2pq" => string(sum2pq)
+    ]
+end
+
+function _packed_digest(io)
+    bytes = clamp(stat(io).size, 1, 1024 * 1024)
+    return bytes2hex(SHA.sha256(io, bytes))
+end
+
+function _packed_manifest_digest(entries)
+    lines = sort!([k * "\t" * v * "\n" for (k, v) in entries if k != "manifest_sha256"])
+    return bytes2hex(SHA.sha256(join(lines)))
+end
+
+function _seal_packed_generation!(prefix, entries)
+    metadata = Dict(entries)
+    nmarkers = parse(Int, metadata["nMarkers"])
+    for (key, suffix) in _PACKED_FILES
+        path = prefix * suffix
+        if key == "obs_path" || key == "marker_path"
+            expected_ids = key == "obs_path" ? parse(Int, metadata["nObs"]) : nmarkers
+            count(!isempty, eachline(path)) == expected_ids ||
+                error("Incorrect number of identifiers in $path")
+        else
+            stride = key == "data_path" ? parse(Int, metadata["stride_bytes"]) : 4
+            filesize(path) == Int128(nmarkers) * stride || error("Incomplete packed file: $path")
+        end
+        push!(entries, key => path, key * "_sha256" => open(_packed_digest, path))
+    end
+    push!(entries, "manifest_sha256" => _packed_manifest_digest(entries))
+    _write_streaming_manifest(prefix * ".meta", entries)
+end
+
+function _retire_packed_generation(prefix, old)
+    # Only unlink files belonging to a generation we created for this prefix.
+    # Never recursively delete a path supplied by an existing manifest.
+    get(old, "version", "") == "2" && get(old, "owner_prefix", "") == prefix || return
+    get(old, "manifest_sha256", "") == _packed_manifest_digest(old) || return
+    generation = get(old, "generation", "")
+    startswith(generation, basename(prefix) * ".jwas-") || return
+    basename(generation) == generation || return
+    directory = joinpath(dirname(prefix), generation)
+    islink(directory) && return
+    previous = joinpath(directory, "packed")
+    isfile(previous * ".meta") && !islink(previous * ".meta") || return
+    _read_streaming_manifest(previous * ".meta") == old || return
+    for (key, suffix) in _PACKED_FILES
+        get(old, key, "") == previous * suffix || return
+    end
+    for (_, suffix) in _PACKED_FILES
+        rm(previous * suffix; force=true)
+    end
+    rm(previous * ".meta"; force=true)
+    rm(directory; force=true)
+end
+
+function _replace_packed_manifest(src, dst)
+    # Unlike mv(...; force=true), this cannot unlink the old manifest first
+    # or fall back to copying through a partially written destination.
+    err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), src, dst)
+    err < 0 && Base.uv_error("Publishing packed manifest $dst", err)
+    return nothing
+end
+
+function _publish_packed_generation!(build!, prefix; replace_manifest=_replace_packed_manifest)
+    parent = dirname(prefix)
+    mkpath(parent)
+    directory = mktempdir(parent; prefix=basename(prefix) * ".jwas-", cleanup=false)
+    staged = joinpath(directory, "packed")
+    manifest = prefix * ".meta"
+    committed = false
+    try
+        entries = build!(staged)
+        push!(entries, "owner_prefix" => prefix)
+        _seal_packed_generation!(staged, entries)
+        pending = joinpath(directory, "publish.meta")
+        cp(staged * ".meta", pending)
+        _read_streaming_manifest(pending) == Dict(entries) || error("Incomplete packed manifest: $pending")
+        # Serialize only the pointer swap and discovery of its predecessor.
+        # Readers need no lock, and converters can stage generations in parallel.
+        lockdir = manifest * ".lock"
+        try
+            mkdir(lockdir)
+        catch err
+            (err isa Base.IOError && err.code == Base.UV_EEXIST) || rethrow()
+            error("Packed publication lock already exists at $lockdir. Retry after the other writer finishes. Remove a stale lock only after confirming that no writer is active.")
+        end
+        previous = nothing
+        try
+            previous = isfile(manifest) ? _read_streaming_manifest(manifest) : nothing
+            try
+                replace_manifest(pending, manifest)
+            finally
+                # A failed rename leaves its source intact. An interrupt just
+                # after a successful rename must not remove the new generation.
+                committed = !ispath(pending)
+            end
+        finally
+            rm(lockdir)
+        end
+        if previous !== nothing
+            try
+                _retire_packed_generation(prefix, previous)
+            catch err
+                err isa InterruptException && rethrow()
+                @warn "Could not remove the previous packed generation" prefix exception=err
+            end
+        end
+    finally
+        committed || rm(directory; recursive=true, force=true)
     end
     return nothing
 end
@@ -508,17 +615,6 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
                                              marker_ids_all::Vector{String},
                                              nmarkers_all::Int)
     output_dir = dirname(prefix_abs)
-    mkpath(output_dir)
-
-    data_path = prefix_abs * ".jgb2"
-    meta_path = prefix_abs * ".meta"
-    obs_path = prefix_abs * ".obsid.txt"
-    marker_path = prefix_abs * ".markerid.txt"
-    selected_path = prefix_abs * ".selected.i32"
-    mean_path = prefix_abs * ".mean.f32"
-    xp_path = prefix_abs * ".xpRinvx.f32"
-    afreq_path = prefix_abs * ".afreq.f32"
-
     ncol = nmarkers_all + 1
     etv = Array{DataType}(undef, ncol)
     fill!(etv, Float32)
@@ -605,14 +701,14 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
         printstyled("$(nMarkersAll - nMarkers) loci which are fixed or have minor allele frequency < $MAF are removed.\n", bold=true)
     end
 
-    marker_text_bytes = sum(length(id) + 1 for id in markerID)
-    obs_text_bytes = sum(length(id) + 1 for id in obsID)
-    sidecar_bytes = Int128(marker_text_bytes + obs_text_bytes + 256) + Int128(12) * Int128(nMarkers)
+    marker_text_bytes = sum(ncodeunits(id) + 1 for id in markerID)
+    obs_text_bytes = sum(ncodeunits(id) + 1 for id in obsID)
+    sidecar_bytes = Int128(marker_text_bytes + obs_text_bytes + 8192) + Int128(16) * Int128(nMarkers)
     required_output_bytes = Int128(nMarkers) * Int128(stride_bytes) + sidecar_bytes
     _check_streaming_disk_guard!(output_dir, output_dir, required_output_bytes, Int128(0), disk_guard_ratio)
 
     packed_row = zeros(UInt8, stride_bytes)
-    open(data_path, "w") do io
+    open(prefix_abs * ".jgb2", "w") do io
         @showprogress desc="writing packed genotypes (dense) ..." for idx in 1:nMarkers
             j = selected[idx]
             miss = missing_masks[j]
@@ -625,34 +721,17 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
                 shift = ((i - 1) & 0x03) << 1
                 packed_row[byte_idx] |= code << shift
             end
-            write(io, packed_row)
+            write(io, packed_row) == stride_bytes || error("Incomplete packed marker write.")
         end
     end
 
-    _write_string_lines(obs_path, obsID)
-    _write_string_lines(marker_path, markerID)
-    _write_i32_vector(selected_path, selected)
-    _write_f32_vector(mean_path, means_kept)
-    _write_f32_vector(xp_path, xp_kept)
-    _write_f32_vector(afreq_path, afreq_kept)
-
-    _write_streaming_manifest(meta_path, [
-        "version" => "1",
-        "data_path" => data_path,
-        "obs_path" => obs_path,
-        "marker_path" => marker_path,
-        "selected_path" => selected_path,
-        "mean_path" => mean_path,
-        "xp_path" => xp_path,
-        "afreq_path" => afreq_path,
-        "nObs" => string(nObs),
-        "nMarkers" => string(nMarkers),
-        "nMarkersAll" => string(nMarkersAll),
-        "stride_bytes" => string(stride_bytes),
-        "centered" => string(center ? 1 : 0),
-        "sum2pq" => string(sum2pq)
-    ])
-    return nothing
+    _write_string_lines(prefix_abs * ".obsid.txt", obsID)
+    _write_string_lines(prefix_abs * ".markerid.txt", markerID)
+    _write_i32_vector(prefix_abs * ".selected.i32", selected)
+    _write_f32_vector(prefix_abs * ".mean.f32", means_kept)
+    _write_f32_vector(prefix_abs * ".xpRinvx.f32", xp_kept)
+    _write_f32_vector(prefix_abs * ".afreq.f32", afreq_kept)
+    return _packed_manifest(prefix_abs, nObs, nMarkers, nMarkersAll, center, sum2pq)
 end
 
 function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
@@ -669,33 +748,12 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
                                               marker_ids_all::Vector{String},
                                               nmarkers_all::Int)
     output_dir = dirname(prefix_abs)
-    mkpath(output_dir)
-
-    data_path = prefix_abs * ".jgb2"
-    meta_path = prefix_abs * ".meta"
-    obs_path = prefix_abs * ".obsid.txt"
-    marker_path = prefix_abs * ".markerid.txt"
-    selected_path = prefix_abs * ".selected.i32"
-    mean_path = prefix_abs * ".mean.f32"
-    xp_path = prefix_abs * ".xpRinvx.f32"
-    afreq_path = prefix_abs * ".afreq.f32"
-    temp_root = tmpdir === nothing ? output_dir : abspath(string(tmpdir))
+    temp_root = tmpdir === nothing ? dirname(output_dir) : abspath(string(tmpdir))
     mkpath(temp_root)
     stage_dir = mktempdir(temp_root)
     stage_obs_path = joinpath(stage_dir, "obsid.stage.txt")
     stage_rowmajor_path = joinpath(stage_dir, "rowmajor.stage.jgb2")
 
-    nonce = string(getpid(), "_", string(time_ns()))
-    data_tmp = data_path * ".tmp." * nonce
-    meta_tmp = meta_path * ".tmp." * nonce
-    obs_tmp = obs_path * ".tmp." * nonce
-    marker_tmp = marker_path * ".tmp." * nonce
-    selected_tmp = selected_path * ".tmp." * nonce
-    mean_tmp = mean_path * ".tmp." * nonce
-    xp_tmp = xp_path * ".tmp." * nonce
-    afreq_tmp = afreq_path * ".tmp." * nonce
-
-    published = false
     try
         # Stage A: scan file, collect per-marker stats, and stream obs IDs.
         stats = _scan_streaming_stats!(file, separator, header, nmarkers_all, marker_ids_all,
@@ -715,9 +773,9 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
             printstyled("$(nmarkers_all - nMarkers) loci which are fixed or have minor allele frequency < $MAF are removed.\n", bold=true)
         end
 
-        marker_text_bytes = sum(length(id) + 1 for id in markerID)
+        marker_text_bytes = sum(ncodeunits(id) + 1 for id in markerID)
         obs_text_bytes = filesize(stage_obs_path)
-        sidecar_bytes = Int128(marker_text_bytes + obs_text_bytes + 256) + Int128(12) * Int128(nMarkers)
+        sidecar_bytes = Int128(marker_text_bytes + obs_text_bytes + 8192) + Int128(16) * Int128(nMarkers)
         required_output_bytes = Int128(nMarkers) * Int128(stride_bytes) + sidecar_bytes
         required_temp_bytes = Int128(nObs) * Int128(cld(nMarkers, 4))
         _check_streaming_disk_guard!(output_dir, stage_dir, required_output_bytes, required_temp_bytes, disk_guard_ratio)
@@ -732,60 +790,22 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
                                 missing_value, stage_rowmajor_path)
 
         # Stage C: out-of-core transpose from row-major spool to marker-major backend payload.
-        _transpose_row_major_to_marker_major!(stage_rowmajor_path, data_tmp, nObs, nMarkers)
+        _transpose_row_major_to_marker_major!(stage_rowmajor_path, prefix_abs * ".jgb2", nObs, nMarkers)
 
-        # Stage D: write sidecar files and atomically publish all outputs.
-        cp(stage_obs_path, obs_tmp; force=true)
-        _write_string_lines(marker_tmp, markerID)
-        _write_i32_vector(selected_tmp, selected)
-        _write_f32_vector(mean_tmp, means_kept)
-        _write_f32_vector(xp_tmp, xp_kept)
-        _write_f32_vector(afreq_tmp, afreq_kept)
-
-        _write_streaming_manifest(meta_tmp, [
-            "version" => "1",
-            "data_path" => data_path,
-            "obs_path" => obs_path,
-            "marker_path" => marker_path,
-            "selected_path" => selected_path,
-            "mean_path" => mean_path,
-            "xp_path" => xp_path,
-            "afreq_path" => afreq_path,
-            "nObs" => string(nObs),
-            "nMarkers" => string(nMarkers),
-            "nMarkersAll" => string(nmarkers_all),
-            "stride_bytes" => string(stride_bytes),
-            "centered" => string(center ? 1 : 0),
-            "sum2pq" => string(sum2pq)
-        ])
-
-        mv(data_tmp, data_path; force=true)
-        mv(meta_tmp, meta_path; force=true)
-        mv(obs_tmp, obs_path; force=true)
-        mv(marker_tmp, marker_path; force=true)
-        mv(selected_tmp, selected_path; force=true)
-        mv(mean_tmp, mean_path; force=true)
-        mv(xp_tmp, xp_path; force=true)
-        mv(afreq_tmp, afreq_path; force=true)
-        published = true
+        cp(stage_obs_path, prefix_abs * ".obsid.txt")
+        _write_string_lines(prefix_abs * ".markerid.txt", markerID)
+        _write_i32_vector(prefix_abs * ".selected.i32", selected)
+        _write_f32_vector(prefix_abs * ".mean.f32", means_kept)
+        _write_f32_vector(prefix_abs * ".xpRinvx.f32", xp_kept)
+        _write_f32_vector(prefix_abs * ".afreq.f32", afreq_kept)
+        return _packed_manifest(prefix_abs, nObs, nMarkers, nmarkers_all, center, sum2pq)
     finally
-        if !published
-            _safe_rm(data_tmp)
-            _safe_rm(meta_tmp)
-            _safe_rm(obs_tmp)
-            _safe_rm(marker_tmp)
-            _safe_rm(selected_tmp)
-            _safe_rm(mean_tmp)
-            _safe_rm(xp_tmp)
-            _safe_rm(afreq_tmp)
-        end
         if cleanup_temp
             if isdir(stage_dir)
                 rm(stage_dir; recursive=true, force=true)
             end
         end
     end
-    return nothing
 end
 
 """
@@ -804,6 +824,9 @@ end
                                 disk_guard_ratio=0.9)
 
 Convert a dense text genotype file to a marker-major 2-bit packed backend.
+The returned prefix and its `.meta` manifest identify the current generation.
+Keep the manifest and its sibling generation directory together. Repacking a
+prefix requires room for both generations until the new manifest is published.
 
 Conversion backend selection:
 - `conversion_mode=:lowmem` uses out-of-core staged conversion (disk-backed).
@@ -846,49 +869,106 @@ function prepare_streaming_genotypes(file::AbstractString;
                     bold=false, color=:light_black)
     end
 
-    if selected_mode == :dense
-        _prepare_streaming_genotypes_dense!(file, prefix_abs;
-                                            separator=separator,
-                                            header=header,
-                                            missing_value=missing_value,
-                                            quality_control=quality_control,
-                                            MAF=MAF,
-                                            center=center,
-                                            disk_guard_ratio=disk_guard_ratio,
-                                            marker_ids_all=marker_ids_all,
-                                            nmarkers_all=nmarkers_all)
-    else
-        _prepare_streaming_genotypes_lowmem!(file, prefix_abs;
-                                             separator=separator,
-                                             header=header,
-                                             missing_value=missing_value,
-                                             quality_control=quality_control,
-                                             MAF=MAF,
-                                             center=center,
-                                             tmpdir=tmpdir,
-                                             cleanup_temp=cleanup_temp,
-                                             disk_guard_ratio=disk_guard_ratio,
-                                             marker_ids_all=marker_ids_all,
-                                             nmarkers_all=nmarkers_all)
+    options = (; separator, header, missing_value, quality_control, MAF, center,
+               disk_guard_ratio, marker_ids_all, nmarkers_all)
+    _publish_packed_generation!(prefix_abs) do staged
+        if selected_mode == :dense
+            _prepare_streaming_genotypes_dense!(file, staged; options...)
+        else
+            _prepare_streaming_genotypes_lowmem!(file, staged; options..., tmpdir, cleanup_temp)
+        end
     end
 
     printstyled("Streaming genotype files are created with prefix $(prefix_abs).\n", bold=false, color=:green)
     return prefix_abs
 end
 
+function _validate_packed_manifest(meta)
+    version = get(meta, "version", "1")
+    if version == "1"
+        if haskey(meta, "generation") || any(endswith(k, "_sha256") for k in keys(meta))
+            error("Inconsistent packed manifest version. Please rebuild the backend.")
+        end
+        return
+    end
+    version == "2" || error("Unsupported packed manifest version: $version")
+    get(meta, "manifest_sha256", "") == _packed_manifest_digest(meta) ||
+        error("Packed manifest checksum mismatch. Please rebuild the backend.")
+    directory = dirname(meta["data_path"])
+    owner = meta["owner_prefix"]
+    dirname(directory) == dirname(owner) && basename(directory) == meta["generation"] &&
+        startswith(meta["generation"], basename(owner) * ".jwas-") ||
+        error("Packed generation mismatch.")
+    for (key, suffix) in _PACKED_FILES
+        get(meta, key, "") == joinpath(directory, "packed" * suffix) ||
+            error("Inconsistent packed generation for $key. Please rebuild the backend.")
+    end
+end
+
+# Hash the handle used for decoding. Reopening by name after validation
+# would allow a replacement to slip in between the two operations.
+function _open_packed_file(meta, key, expected_bytes=nothing)
+    path = meta[key]
+    io = open(path, "r")
+    try
+        if expected_bytes !== nothing && stat(io).size != expected_bytes
+            error("Packed genotype file size does not match metadata for $path")
+        end
+        if get(meta, "version", "1") == "2"
+            _packed_digest(io) == get(meta, key * "_sha256", "") ||
+                error("Packed genotype input checksum mismatch for $path. Please rebuild the backend.")
+            seekstart(io)
+        end
+        return io
+    catch
+        close(io)
+        rethrow()
+    end
+end
+
+function _read_packed_vector(meta, key, T, n)
+    io = _open_packed_file(meta, key, Int128(n) * sizeof(T))
+    try
+        return read!(io, Vector{T}(undef, n))
+    finally
+        close(io)
+    end
+end
+
+function _read_packed_ids(meta, key)
+    io = _open_packed_file(meta, key)
+    try
+        return filter!(!isempty, readlines(io))
+    finally
+        close(io)
+    end
+end
+
 """
     load_streaming_backend(path::AbstractString)
 
 Load a packed genotype backend from a prefix (or `.jgb2` / `.meta` path).
+Version 2 verifies the payload and sidecars with a bounded-memory SHA-256 scan.
 """
 function load_streaming_backend(path::AbstractString)
     prefix = _resolve_streaming_prefix(abspath(path))
     meta_path = prefix * ".meta"
-    if !isfile(meta_path)
-        error("Streaming manifest is not found: $meta_path")
-    end
-
+    isfile(meta_path) || error("Streaming manifest is not found: $meta_path")
     meta = _read_streaming_manifest(meta_path)
+    try
+        return _load_streaming_generation(prefix, meta)
+    catch err
+        err isa InterruptException && rethrow()
+        # A writer may have retired this generation before all files were
+        # opened. Retry only on publication, never on unchanged corrupt input.
+        latest = _read_streaming_manifest(meta_path)
+        latest == meta && rethrow()
+        return _load_streaming_generation(prefix, latest)
+    end
+end
+
+function _load_streaming_generation(prefix, meta)
+    _validate_packed_manifest(meta)
     nObs = parse(Int, meta["nObs"])
     nMarkers = parse(Int, meta["nMarkers"])
     stride_bytes = parse(Int, meta["stride_bytes"])
@@ -899,9 +979,6 @@ function load_streaming_backend(path::AbstractString)
     obs_path = meta["obs_path"]
     marker_path = meta["marker_path"]
     selected_path = get(meta, "selected_path", "")
-    mean_path = meta["mean_path"]
-    xp_path = meta["xp_path"]
-    afreq_path = meta["afreq_path"]
     has_nMarkersAll = haskey(meta, "nMarkersAll")
     has_selected_path = !isempty(selected_path)
     if has_nMarkersAll != has_selected_path
@@ -913,18 +990,15 @@ function load_streaming_backend(path::AbstractString)
     has_raw_marker_mapping = has_nMarkersAll && has_selected_path
     nMarkersAll = has_nMarkersAll ? parse(Int, meta["nMarkersAll"]) : nMarkers
 
-    expected_bytes = Int64(nMarkers) * Int64(stride_bytes)
-    if filesize(data_path) != expected_bytes
-        error("Packed genotype file size does not match metadata for $data_path")
-    end
-
-    marker_means = _read_f32_vector(mean_path, nMarkers)
-    xpRinvx = _read_f32_vector(xp_path, nMarkers)
-    allele_freq = _read_f32_vector(afreq_path, nMarkers)
-    obsID = _read_string_lines(obs_path)
-    markerID = _read_string_lines(marker_path)
+    nObs > 0 && 0 < nMarkers <= nMarkersAll && stride_bytes == cld(nObs, 4) ||
+        error("Invalid packed genotype dimensions. Please rebuild the backend.")
+    marker_means = _read_packed_vector(meta, "mean_path", Float32, nMarkers)
+    xpRinvx = _read_packed_vector(meta, "xp_path", Float32, nMarkers)
+    allele_freq = _read_packed_vector(meta, "afreq_path", Float32, nMarkers)
+    obsID = _read_packed_ids(meta, "obs_path")
+    markerID = _read_packed_ids(meta, "marker_path")
     selected_marker_indices = if has_raw_marker_mapping
-        Int.(_read_i32_vector(selected_path, nMarkers))
+        Int.(_read_packed_vector(meta, "selected_path", Int32, nMarkers))
     else
         collect(1:nMarkers)
     end
@@ -942,7 +1016,7 @@ function load_streaming_backend(path::AbstractString)
         error("Selected raw-marker indices are out of bounds for the recorded raw marker count.")
     end
 
-    io = open(data_path, "r")
+    io = _open_packed_file(meta, "data_path", Int128(nMarkers) * stride_bytes)
     backend = Packed2BitBackend(
         prefix,
         data_path,

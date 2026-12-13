@@ -232,12 +232,11 @@ end
                     center=true,
                 )
                 meta_path = prefix * ".meta"
-                legacy_lines = filter(line -> !startswith(line, "selected_path\t") && !startswith(line, "nMarkersAll\t"), readlines(meta_path))
-                open(meta_path, "w") do io
-                    for line in legacy_lines
-                        println(io, line)
-                    end
-                end
+                legacy = JWAS._read_streaming_manifest(meta_path)
+                legacy["version"] = "1"
+                fields = ("version", "data_path", "obs_path", "marker_path", "mean_path", "xp_path",
+                          "afreq_path", "nObs", "nMarkers", "stride_bytes", "centered", "sum2pq")
+                JWAS._write_streaming_manifest(meta_path, [k => legacy[k] for k in fields])
 
                 err = nothing
                 try

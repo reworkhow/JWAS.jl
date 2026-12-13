@@ -52,15 +52,29 @@ prefix = prepare_streaming_genotypes(
 )
 ```
 
-Output artifacts with the chosen `prefix`:
+Pass the returned `prefix` to `get_genotypes`. Both conversion modes first
+write a complete dataset into a unique sibling directory named
+`prefix.jwas-…`. A single rename publishes `prefix.meta`, the manifest
+pointing to that directory. The manifest records absolute paths, so keep the
+files at their original locations. The directory contains the following files.
 
-- `prefix.jgb2`: packed genotype payload (2-bit marker-major)
-- `prefix.meta`: metadata manifest
-- `prefix.obsid.txt`: individual IDs
-- `prefix.markerid.txt`: marker IDs (after QC)
-- `prefix.mean.f32`: per-marker means
-- `prefix.xpRinvx.f32`: per-marker `x'x` for unit-weight analyses
-- `prefix.afreq.f32`: per-marker allele frequencies
+- `packed.jgb2` holds four two-bit genotype calls per byte in marker order.
+- `packed.obsid.txt` and `packed.markerid.txt` identify rows and retained markers.
+- `packed.selected.i32` maps retained markers to input columns.
+- `packed.mean.f32`, `packed.xpRinvx.f32` and `packed.afreq.f32` store marker
+  means, squared column norms for unit weights, and allele frequencies.
+- `packed.meta` is a copy of the published manifest.
+
+JWAS checks SHA-256 digests of the manifest, payload and sidecars when loading
+a new dataset. This adds one sequential read of the payload with up to 1 MiB
+of scratch space. Legacy datasets are readable with their original size and
+dimension checks. Repack them to gain checksum protection.
+
+Allow space for both generations during replacement. After publication JWAS
+retires the previous managed generation. Files from the older flat layout
+remain on disk. If a conversion process is killed, an unpublished directory
+or a `prefix.meta.lock` directory may remain. Before removing a stale lock,
+verify that no writer is active. Keep the directory named by `prefix.meta`.
 
 Conversion notes:
 
@@ -221,8 +235,11 @@ width. BayesA, BayesB, BayesC, BayesL, and RR-BLUP repeat according to block
 width throughout.
 
 `packed_gram_cache` saves the Float32 cross-products on the first fit and
-loads them on later fits with the same packed file, centering data, and block
-boundaries. CPU and Metal can share the same file across methods, fits, seeds,
+loads them on later fits with the same packed file, centering data, marker
+norms and block boundaries. JWAS checks each diagonal against the stored
+squared column norm. Older Gram caches lack the norm digest. Choose a fresh
+`packed_gram_cache` path for a one-time rebuild in format 4.
+CPU and Metal can share the same file across methods, fits, seeds,
 and phenotypes with aligned IDs. Independent Float32 calculations can differ
 through rounding. An incompatible or damaged cache raises an error and remains
 available on disk. The default `nothing` builds the cache in memory for the
