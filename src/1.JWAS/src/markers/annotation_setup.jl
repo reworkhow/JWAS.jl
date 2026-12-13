@@ -119,8 +119,6 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
     else
         error("Annotated multi-trait BayesC requires Pi=0.0 or a joint Pi dictionary.")
     end
-    validate_bayesc_mt_start_row(start_row)
-
     design_matrix = genotypei.annotations.design_matrix
     coeffs = zeros(Float64, size(design_matrix, 2), 3)
     genotypei.annotations = MarkerAnnotations(
@@ -170,20 +168,16 @@ end
 
 annotated_bayesr_mt_default_row() = fill(1.0 / length(ANNOTATED_BAYESR_MT_STATES), length(ANNOTATED_BAYESR_MT_STATES))
 
-function annotated_bayesc_mt_state_index(state::AbstractVector{<:Real})
-    length(state) == 2 || error("Annotated multi-trait BayesC v1 expects 2-trait state labels.")
-    d1 = Int(round(Float64(state[1])))
-    d2 = Int(round(Float64(state[2])))
-    if d1 == 0 && d2 == 0
-        return 1
-    elseif d1 == 1 && d2 == 0
-        return 2
-    elseif d1 == 0 && d2 == 1
-        return 3
-    elseif d1 == 1 && d2 == 1
-        return 4
-    end
-    error("Annotated multi-trait BayesC v1 expects binary 2-trait state labels.")
+@inline is_bayesc_indicator(x) = x isa Real && (isequal(x, 0) || isequal(x, 1))
+
+@inline function annotated_bayesc_mt_state_index(state)
+    state isa AbstractVector && length(state) == 2 ||
+        throw(ArgumentError("Annotated BayesC Pi state labels must be vectors of two indicators."))
+    d1, d2 = state
+    is_bayesc_indicator(d1) && is_bayesc_indicator(d2) ||
+        throw(ArgumentError("Annotated BayesC Pi state $state must contain only 0 or 1."))
+    # The first trait changes fastest in the order 00, 10, 01, 11.
+    return 1 + Int(d1) + 2 * Int(d2)
 end
 
 function annotated_bayesr_mt_state_index(state::AbstractVector{<:Integer})
@@ -207,12 +201,18 @@ function annotated_bayesr_mt_pattern(state::AbstractVector{<:Integer})
 end
 
 function annotated_bayesc_mt_row_from_dict(pi::AbstractDict)
-    row = zeros(Float64, 4)
+    # Keep the original precision until all supplied probabilities have been checked.
+    row = Real[0, 0, 0, 0]
+    seen = falses(4)
     for (state, prob) in pi
-        row[annotated_bayesc_mt_state_index(state)] = Float64(prob)
+        index = annotated_bayesc_mt_state_index(state)
+        seen[index] && throw(ArgumentError("Duplicate annotated BayesC Pi state $state."))
+        prob isa Real || throw(ArgumentError("Annotated BayesC Pi probability for $state must be a real number."))
+        seen[index] = true
+        row[index] = prob
     end
-    isapprox(sum(row), 1.0; atol=1e-8) || error("Summation of probabilities of Pi is not equal to one.")
-    return row
+    validate_bayesc_mt_start_row(row)
+    return Float64.(row)
 end
 
 function annotated_bayesc_mt_pi_dict(row::AbstractVector{<:Real})
@@ -224,6 +224,10 @@ end
 
 function validate_bayesc_mt_start_row(start_row::AbstractVector{<:Real})
     length(start_row) == 4 || error("Annotated multi-trait BayesC v1 expects four joint prior probabilities.")
+    all(p -> isfinite(p) && 0 <= p <= 1, start_row) ||
+        throw(ArgumentError("Annotated BayesC Pi probabilities must be finite and in [0, 1]."))
+    isapprox(sum(Float64, start_row), 1.0; atol=1e-8) ||
+        throw(ArgumentError("Annotated BayesC Pi probabilities must sum to one."))
     trait1_mass = Float64(start_row[2]) + Float64(start_row[4])
     trait2_mass = Float64(start_row[3]) + Float64(start_row[4])
     shared_mass = Float64(start_row[4])

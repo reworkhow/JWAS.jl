@@ -528,7 +528,40 @@ end
         @test all(ann.coefficients .== 0.0)
         @test all(ann.mu .== 0.0)
         @test ann.snp_pi == repeat(ann.snp_pi[1:1, :], model.M[1].nMarkers, 1)
-        @test sort(vec(ann.snp_pi[1, :])) ≈ sort(collect(values(start_pi))) atol=1e-12 rtol=1e-12
+        @test ann.snp_pi[1, :] ≈ [0.45, 0.20, 0.15, 0.20] atol=1e-12 rtol=1e-12
+    end
+
+    @testset "validates the original annotated two-trait BayesC Pi at model setup" begin
+        function build_joint_prior(pi)
+            global annotated_mt_prior = get_genotypes(
+                genofile, [1.0 0.3; 0.3 1.0]; separator=',', method="BayesC",
+                quality_control=false, annotations=reshape([0., 1., 1., 0., 0.5], 5, 1), Pi=pi)
+            model = build_model("y1 = intercept + annotated_mt_prior\ny2 = intercept + annotated_mt_prior",
+                                [1.0 0.2; 0.2 1.0])
+            return only(model.M).annotations.snp_pi[1, :]
+        end
+
+        @test build_joint_prior(Dict([1, 1] => 1)) == [0, 0, 0, 1]
+        @test build_joint_prior(Dict([1, 1] => 0.125f0, [0, 1] => 0.25f0,
+                                     [1, 0] => 0.0f0, [0, 0] => 0.625f0)) == [0.625, 0, 0.25, 0.125]
+
+        @test_throws r"Pi state" build_joint_prior(Dict([0.6, 0.0] => 0.25, [1.0, 1.0] => 0.75))
+        for state in ([0.4, 0.0], [1], [0, 0, 1], [-0.0, 1.0], [NaN, 1.0], [1.0, Inf],
+                      [0, 2], [prevfloat(big(1.0)), 0], ["0", "1"], (0, 1))
+            @test_throws ArgumentError JWAS.annotated_bayesc_mt_state_index(state)
+        end
+        # IdDict can carry two distinct vectors representing the same state.
+        duplicate = IdDict([0, 0] => 0.0, [0, 0] => 0.0, [1, 1] => 1.0)
+        @test_throws r"Duplicate.*Pi state" build_joint_prior(duplicate)
+
+        @test_throws r"Pi probab" build_joint_prior(Dict(
+            [0, 0] => 0.8, [1, 0] => -0.1, [0, 1] => 0.1, [1, 1] => 0.2))
+        for prob in (Inf, -Inf, NaN, nextfloat(big(1.0)), "1", missing)
+            @test_throws ArgumentError JWAS.annotated_bayesc_mt_row_from_dict(Dict([1, 1] => prob))
+        end
+        @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([-0.1, 0.01, 0.05, 1.04])
+        @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([0.1, 0.2, 0.3, 0.5])
+        @test_throws r"sum to one" build_joint_prior(Dict([0, 0] => 0.4, [1, 1] => 0.5))
     end
 
     @testset "stores explicit multi-trait sampler selection on annotated BayesC genotypes" begin

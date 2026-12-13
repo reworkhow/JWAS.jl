@@ -88,15 +88,18 @@ from:
 So the startup row is `[0, 0, 0, 1]` in the fixed state order
 `00, 10, 01, 11`.
 
-If you provide a joint `Pi` dictionary, JWAS checks that:
+When you supply a joint `Pi` dictionary, `build_model` checks these conditions.
 
-- the probabilities sum to one
-- trait 1 has positive startup mass in `{10, 11}`
-- trait 2 has positive startup mass in `{01, 11}`
-- the shared state `11` has positive startup mass
+- Each state is a unique vector of two indicators, each exactly `0` or `1`.
+- Each probability is finite and in `[0, 1]`. The probabilities sum to one.
+- Trait 1 has positive startup mass in `{10, 11}`.
+- Trait 2 has positive startup mass in `{01, 11}`.
+- The shared state `11` has positive startup mass.
 
-The dictionary is interpreted by its 2-trait state labels, not by insertion
-order. Use keys such as:
+For example, `[1, 0] => 0.6` assigns a 60% starting probability to a SNP
+affecting only trait 1. A fractional label such as `[0.6, 0]` raises an error.
+JWAS accepts integer and floating-point indicators in any dictionary order.
+The following keys identify the four states.
 
 - `[0.0, 0.0]`
 - `[1.0, 0.0]`

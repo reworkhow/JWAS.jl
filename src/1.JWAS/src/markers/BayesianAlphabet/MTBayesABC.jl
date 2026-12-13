@@ -72,7 +72,7 @@ function validate_mt_bayesc_pi(genotypes, ntraits)
     pi isa AbstractDict && !(pi isa IdDict) ||
         throw(ArgumentError("Multi-trait BayesC Pi must be a dictionary that compares binary state labels by value."))
     all(state -> state isa AbstractVector && length(state) == ntraits &&
-                 all(value -> value isa Real && (isequal(value, 0) || isequal(value, 1)), state), keys(pi)) ||
+                 all(is_bayesc_indicator, state), keys(pi)) ||
         throw(ArgumentError("Multi-trait BayesC Pi state labels must have $ntraits binary indicators written as 0 or 1."))
     all(probability -> probability isa Real && isfinite(probability) && probability >= 0, values(pi)) ||
         throw(ArgumentError("Multi-trait BayesC Pi probabilities must be finite and nonnegative."))
