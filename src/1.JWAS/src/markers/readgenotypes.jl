@@ -330,20 +330,12 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         #print info about the file format
         printstyled("The delimiter in ", split(file, ['/', '\\'])[end], " is \'", separator, "\'. ", bold=false, color=:green)
         printstyled("The header (marker IDs) is ", (header ? "provided" : "not provided"), " in ", split(file, ['/', '\\'])[end], ".\n", bold=false, color=:green)
-        #get marker IDs
-        myfile = open(file)
-        row1   = split(readline(myfile), [separator, '\n'], keepempty=false) #read the first row
-        if header == true
-            markerID = string.(row1[2:end])           #extracts marker IDs from row1
-        else
-            markerID = string.(1:length(row1[2:end])) #generate default marker IDs if no header
-        end
+        markerID, nmarkers = _header_marker_ids(file, separator, header)
         #set type for each column
-        ncol = length(row1)
+        ncol = nmarkers + 1
         etv  = Array{DataType}(undef, ncol)
         fill!(etv, data_type)
         etv[1] = String #individual ID
-        close(myfile)
         #read a large genotype file
         data      = CSV.read(file,DataFrame,types=etv,delim = separator,header=false,skipto=(header==true ? 2 : 1))
         obsID     = map(string,data[!,1])

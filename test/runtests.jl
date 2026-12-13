@@ -99,6 +99,7 @@ println()
 
         @testset "Streaming Prepare (Low Memory)" begin
             include(joinpath(@__DIR__, "unit", "test_streaming_prepare_lowmem.jl"))
+            include(joinpath(@__DIR__, "unit", "test_genotype_csv_quoting.jl"))
         end
 
         @testset "Annotated BayesC" begin

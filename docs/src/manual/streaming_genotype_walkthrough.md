@@ -28,6 +28,12 @@ ind_002,1,9,0,...,2   ← 9 = missing
 ...
 ```
 
+Both conversion modes accept CSV quoting. For example, `"cow,2"` is one ID
+and `"rs""7"` names the marker `rs"7`. Keep each record on one line. To
+preserve leading zeros such as `001`, also read the phenotype ID column as
+a string. If an older conversion kept extra quotation marks in the IDs,
+convert the original CSV again to rebuild the packed files.
+
 ## 3. One-Time Conversion: `prepare_streaming_genotypes`
 
 This step reads the text file and writes a packed backend. It runs once, before any MCMC.
