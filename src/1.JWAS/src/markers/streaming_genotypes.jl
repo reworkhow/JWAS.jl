@@ -216,8 +216,12 @@ function _scan_streaming_stats!(file::AbstractString,
 
     nonmissing_counts = zeros(Int64, nmarkers)
     missing_counts = zeros(Int64, nmarkers)
-    sums = zeros(Float32, nmarkers)
-    sumsq = zeros(Float32, nmarkers)
+    # The moments are accumulated in Float64: a centered norm is
+    # sumsq - sums^2/nn, and in Float32 those two terms lose every digit of it
+    # for a nearly constant dosage column (#205). Two Float64 vectors cost
+    # 8 bytes per marker against the packed matrix's nObs/4.
+    sums = zeros(Float64, nmarkers)
+    sumsq = zeros(Float64, nmarkers)
     keep = trues(nmarkers)
     marker_means = zeros(Float32, nmarkers)
     allele_freq = zeros(Float32, nmarkers)
@@ -255,8 +259,8 @@ function _scan_streaming_stats!(file::AbstractString,
                         missing_counts[j] += 1
                     else
                         nonmissing_counts[j] += 1
-                        sums[j] += value
-                        sumsq[j] += value * value
+                        sums[j] += Float64(value)
+                        sumsq[j] += Float64(value) * Float64(value)
                     end
                 end
                 if j != nmarkers
@@ -278,11 +282,11 @@ function _scan_streaming_stats!(file::AbstractString,
         end
 
         μ = sums[j] / nn
-        marker_means[j] = μ
-        allele_freq[j] = μ / 2.0f0
+        marker_means[j] = Float32(μ)
+        allele_freq[j] = Float32(μ / 2.0)
         ss_centered = sumsq[j] - μ * sums[j]
         ss_raw = sumsq[j] + missing_counts[j] * (μ * μ)
-        xp_all[j] = center ? ss_centered : ss_raw
+        xp_all[j] = Float32(center ? ss_centered : ss_raw)
 
         if quality_control
             maf_ok = (maf32 < allele_freq[j] < (1.0f0 - maf32))
