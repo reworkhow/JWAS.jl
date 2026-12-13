@@ -1,0 +1,1497 @@
+{
+  "panel_markers": 1000000,
+  "comparisons": {
+    "ordinary/sparse": {
+      "matched_marker_count": 1000000,
+      "settings_confirmed": true,
+      "fields": {
+        "Estimate": {
+          "pearson_r": 0.8950279744114563,
+          "exact_matches": 963644,
+          "max_abs_difference": 0.021488532,
+          "mean_abs_difference": 3.821342147159957e-05,
+          "rmse": 0.00039255398639848277
+        },
+        "SD": {
+          "pearson_r": 0.8016782500614047,
+          "exact_matches": 963644,
+          "max_abs_difference": 0.018593555,
+          "mean_abs_difference": 5.678840906525036e-05,
+          "rmse": 0.0005473721124319196
+        },
+        "Model_Frequency": {
+          "pearson_r": 0.8648044282470948,
+          "exact_matches": 991069,
+          "max_abs_difference": 1.0,
+          "mean_abs_difference": 0.002362,
+          "rmse": 0.0257390753524675
+        }
+      }
+    },
+    "ordinary/high": {
+      "matched_marker_count": 1000000,
+      "settings_confirmed": true,
+      "fields": {
+        "Estimate": {
+          "pearson_r": 0.9999932217730104,
+          "exact_matches": 152,
+          "max_abs_difference": 0.00121625354,
+          "mean_abs_difference": 4.541407981294599e-07,
+          "rmse": 3.223519127869046e-06
+        },
+        "SD": {
+          "pearson_r": 0.9999861428437244,
+          "exact_matches": 166,
+          "max_abs_difference": 0.0014511338599999999,
+          "mean_abs_difference": 5.781808901534001e-07,
+          "rmse": 2.9740941411038105e-06
+        },
+        "Model_Frequency": {
+          "pearson_r": 0.999946099961376,
+          "exact_matches": 999961,
+          "max_abs_difference": 0.25,
+          "mean_abs_difference": 9.75e-06,
+          "rmse": 0.0015612494995995996
+        }
+      }
+    },
+    "fast/sparse": {
+      "matched_marker_count": 1000000,
+      "settings_confirmed": true,
+      "fields": {
+        "Estimate": {
+          "pearson_r": 0.9669169659578735,
+          "exact_matches": 966523,
+          "max_abs_difference": 0.020882374,
+          "mean_abs_difference": 1.4327325551151072e-05,
+          "rmse": 0.00022335602922018044
+        },
+        "SD": {
+          "pearson_r": 0.9294738391955304,
+          "exact_matches": 966567,
+          "max_abs_difference": 0.020905755,
+          "mean_abs_difference": 2.167839923321196e-05,
+          "rmse": 0.0003321709524625865
+        },
+        "Model_Frequency": {
+          "pearson_r": 0.9525944242106684,
+          "exact_matches": 996495,
+          "max_abs_difference": 0.5,
+          "mean_abs_difference": 0.0008955,
+          "rmse": 0.015280706789936125
+        }
+      }
+    },
+    "fast/high": {
+      "matched_marker_count": 1000000,
+      "settings_confirmed": true,
+      "fields": {
+        "Estimate": {
+          "pearson_r": 0.999999999972903,
+          "exact_matches": 4877,
+          "max_abs_difference": 3.5299999999894444e-08,
+          "mean_abs_difference": 5.011973948255858e-09,
+          "rmse": 6.452072545002477e-09
+        },
+        "SD": {
+          "pearson_r": 0.9999999999840531,
+          "exact_matches": 16468,
+          "max_abs_difference": 2.089999999997129e-08,
+          "mean_abs_difference": 2.4839752850801285e-09,
+          "rmse": 3.1968112833396414e-09
+        },
+        "Model_Frequency": {
+          "pearson_r": 1.0,
+          "exact_matches": 1000000,
+          "max_abs_difference": 0.0,
+          "mean_abs_difference": 0.0,
+          "rmse": 0.0
+        }
+      }
+    }
+  },
+  "fits": {
+    "packed-cpu-sparse": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 4,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 1748,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.12585256,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.15242569,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.1514991,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.12735787,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.14553307,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.15218054,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.12515353,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.14174697,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.14417158,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.13015383,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.1527061,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.14348301,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.12425487,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.1403518,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.14685881,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.13743514,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-metal-sparse": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 4,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 1740,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.12623218,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.15243708,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.15134513,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.12840886,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.14752841,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.15216911,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.12660366,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.1428706,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.14221668,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.12924573,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.15293734,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.14263551,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.12348594,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.14116617,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.1462493,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.13621834,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "dense-sparse": {
+      "marker_count": 50000,
+      "settings": {
+        "n": 50000,
+        "p": 50000,
+        "passes": 12,
+        "chain_length": 12,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 17,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.16626978,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.18754902,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.1787874,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.1731729,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.18392083,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.18234493,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.1883958,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.18055259,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.1754618,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.18528756,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.1926592,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.17158934,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.17095596,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.184755,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.16949396,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.199133,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-cpu-high": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 4,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 996220,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.004566366,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.007040562,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.0112937465,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.0029049383,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.008468537,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.010626964,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.005581053,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.008036541,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.009343674,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.003478987,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.0089631025,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.009194197,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.006393806,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.008552021,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.010047439,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.003036276,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-metal-high": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 4,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 996220,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.004565867,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.0070404406,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.011295446,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.0029042927,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.008468573,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.010627567,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.005581621,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.00803658,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.009344468,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.00347902,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.008963671,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.009194274,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.00639379,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.008551841,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.010046827,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.0030367465,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "dense-high": {
+      "marker_count": 50000,
+      "settings": {
+        "n": 50000,
+        "p": 50000,
+        "passes": 12,
+        "chain_length": 12,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 49975,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.047524795,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.0649434,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.079568565,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.045575872,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.06973316,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.07700003,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.04810628,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.06212141,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.074844226,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.04400758,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.06650097,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.07152365,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.046355173,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.06696464,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.07464085,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.048113253,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-cpu-fast-sparse": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 892,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 1821,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.12357381,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.14976704,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.153721,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.12108113,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.14995182,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.15491885,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.13444617,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.13731796,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.15447971,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.1317999,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.15478355,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.14730655,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.1202762,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.15169206,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.13820708,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.13380086,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-metal-fast-sparse": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 892,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 1819,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.123657264,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.15011497,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.15394208,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.12176989,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.15035658,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.15508722,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.13475913,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.13719304,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.15504748,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.13156517,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.15424445,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.14729877,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.12088099,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.15174532,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.13814674,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.13320655,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "dense-fast-sparse": {
+      "marker_count": 50000,
+      "settings": {
+        "n": 50000,
+        "p": 50000,
+        "passes": 12,
+        "chain_length": 2676,
+        "seed": 73,
+        "pi": 0.99
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 21,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.1713977,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.19015217,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.18230173,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.16742626,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.18594255,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.18615632,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.18745221,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.17759001,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.17774872,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.18525623,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.18873079,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.17585355,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.17807324,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.18557112,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.167564,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.20125987,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-cpu-fast-high": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 892,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 996149,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.004324831,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.0091962,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.008970961,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.0034879749,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.00861317,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.009756552,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.004845812,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.008516331,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.009663222,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.004029067,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.007829779,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.010602218,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.0047660437,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.0067072315,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.010006862,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.0058135735,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "packed-metal-fast-high": {
+      "marker_count": 1000000,
+      "settings": {
+        "n": 50000,
+        "p": 1000000,
+        "passes": 4,
+        "chain_length": 892,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 996149,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.0043248376,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.009196193,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.008970956,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.003487968,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.008613177,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.009756563,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.004845811,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.008516325,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.009663225,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.004029054,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.00782978,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.010602221,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.004766039,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.0067072245,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.010006863,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.0058135623,
+          "Model_Frequency": 1.0
+        }
+      ]
+    },
+    "dense-fast-high": {
+      "marker_count": 50000,
+      "settings": {
+        "n": 50000,
+        "p": 50000,
+        "passes": 12,
+        "chain_length": 2676,
+        "seed": 314,
+        "pi": 0.1
+      },
+      "causal_inclusion_above_zero": 16,
+      "causal_inclusion_at_least_half": 16,
+      "causal_inclusion_all_saved_draws": 16,
+      "causal_effect_signs_recovered": 16,
+      "causal_mean_inclusion": 1.0,
+      "noncausal_inclusion_at_least_half": 49978,
+      "causal_markers": [
+        {
+          "Marker_ID": "snp1",
+          "true_effect": 0.18,
+          "Estimate": 0.047169592,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp2",
+          "true_effect": -0.18,
+          "Estimate": -0.068292215,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp3",
+          "true_effect": 0.18,
+          "Estimate": 0.07628812,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp4",
+          "true_effect": -0.18,
+          "Estimate": -0.04378023,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp5",
+          "true_effect": 0.18,
+          "Estimate": 0.066276506,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp6",
+          "true_effect": -0.18,
+          "Estimate": -0.079979405,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp7",
+          "true_effect": 0.18,
+          "Estimate": 0.047091596,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp8",
+          "true_effect": -0.18,
+          "Estimate": -0.06291387,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp9",
+          "true_effect": 0.18,
+          "Estimate": 0.07135568,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp10",
+          "true_effect": -0.18,
+          "Estimate": -0.04512579,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp11",
+          "true_effect": 0.18,
+          "Estimate": 0.065327674,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp12",
+          "true_effect": -0.18,
+          "Estimate": -0.07504758,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp13",
+          "true_effect": 0.18,
+          "Estimate": 0.045429103,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp14",
+          "true_effect": -0.18,
+          "Estimate": -0.06822594,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp15",
+          "true_effect": 0.18,
+          "Estimate": 0.07537298,
+          "Model_Frequency": 1.0
+        },
+        {
+          "Marker_ID": "snp16",
+          "true_effect": -0.18,
+          "Estimate": -0.05132386,
+          "Model_Frequency": 1.0
+        }
+      ]
+    }
+  },
+  "dense_runs_not_present": [],
+  "joined_sample": "joined_marker_sample.csv"
+}
