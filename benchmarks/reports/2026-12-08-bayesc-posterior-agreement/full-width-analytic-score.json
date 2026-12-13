@@ -1,0 +1,202 @@
+{
+  "alignments": {
+    "ordinary-sparse": {
+      "matched_keys": 1000000,
+      "sample": [
+        {
+          "marker_id": "snp1",
+          "cpu": 0.12585256,
+          "metal": 0.12623218
+        },
+        {
+          "marker_id": "snp500001",
+          "cpu": 0.0,
+          "metal": 0.0
+        },
+        {
+          "marker_id": "snp1000000",
+          "cpu": 0.0,
+          "metal": 0.0
+        }
+      ]
+    },
+    "ordinary-high": {
+      "matched_keys": 1000000,
+      "sample": [
+        {
+          "marker_id": "snp1",
+          "cpu": 0.004566366,
+          "metal": 0.004565867
+        },
+        {
+          "marker_id": "snp500001",
+          "cpu": -0.00071715424,
+          "metal": -0.0007170382
+        },
+        {
+          "marker_id": "snp1000000",
+          "cpu": -0.0017359948,
+          "metal": -0.001736754
+        }
+      ]
+    },
+    "fast-sparse": {
+      "matched_keys": 1000000,
+      "sample": [
+        {
+          "marker_id": "snp1",
+          "cpu": 0.12357381,
+          "metal": 0.123657264
+        },
+        {
+          "marker_id": "snp500001",
+          "cpu": 0.0,
+          "metal": 0.0
+        },
+        {
+          "marker_id": "snp1000000",
+          "cpu": 0.0,
+          "metal": 0.0
+        }
+      ]
+    },
+    "fast-high": {
+      "matched_keys": 1000000,
+      "sample": [
+        {
+          "marker_id": "snp1",
+          "cpu": 0.004324831,
+          "metal": 0.0043248376
+        },
+        {
+          "marker_id": "snp500001",
+          "cpu": 0.00033671223,
+          "metal": 0.0003367124
+        },
+        {
+          "marker_id": "snp1000000",
+          "cpu": 0.0003799132,
+          "metal": 0.00037991395
+        }
+      ]
+    }
+  },
+  "same_schedule": {
+    "ordinary-sparse": {
+      "rmse": 0.2341881734510673,
+      "correlation": 0.8958982391806017,
+      "expected_left_minus_right": 0.0015132777983610044,
+      "left_sd": 0.5135233840883222,
+      "right_sd": 0.5129331047778564
+    },
+    "ordinary-high": {
+      "rmse": 0.002036856790208399,
+      "correlation": 0.9999926579023245,
+      "expected_left_minus_right": 9.512790950107371e-06,
+      "left_sd": 0.5315319116356609,
+      "right_sd": 0.5315343968420422
+    },
+    "fast-sparse": {
+      "rmse": 0.1314662389891862,
+      "correlation": 0.9680331878169791,
+      "expected_left_minus_right": -0.0010366252173931439,
+      "left_sd": 0.5194312088370362,
+      "right_sd": 0.520381009500173
+    },
+    "fast-high": {
+      "rmse": 4.068311245889869e-06,
+      "correlation": 0.9999999999707849,
+      "expected_left_minus_right": 1.2278233088674298e-08,
+      "left_sd": 0.5322206769964608,
+      "right_sd": 0.5322206724102485
+    }
+  },
+  "cross_schedule": {
+    "sparse-cpu": {
+      "rmse": 0.49510065070349213,
+      "correlation": 0.5405869974853781,
+      "expected_left_minus_right": 0.0014272515344031633,
+      "left_sd": 0.5135233840883222,
+      "right_sd": 0.5194312088370362
+    },
+    "sparse-metal": {
+      "rmse": 0.49601822123470696,
+      "correlation": 0.5392313276439592,
+      "expected_left_minus_right": -0.001122651481350987,
+      "left_sd": 0.5129331047778564,
+      "right_sd": 0.520381009500173
+    },
+    "high-cpu": {
+      "rmse": 0.7150326959529961,
+      "correlation": 0.09635323793258653,
+      "expected_left_minus_right": -0.0013810562789028612,
+      "left_sd": 0.5315319116356609,
+      "right_sd": 0.5322206769964608
+    },
+    "high-metal": {
+      "rmse": 0.7150304248664416,
+      "correlation": 0.09636323598046774,
+      "expected_left_minus_right": -0.001390556791619893,
+      "left_sd": 0.5315343968420422,
+      "right_sd": 0.5322206724102485
+    }
+  },
+  "truth": {
+    "ordinary-sparse-cpu": {
+      "rmse": 0.39437237198345576,
+      "correlation": 0.6633316539880758,
+      "expected_left_minus_right": -1.595179248470232e-05,
+      "left_sd": 0.5135233840883222,
+      "right_sd": 0.4292726576953877
+    },
+    "ordinary-sparse-metal": {
+      "rmse": 0.39370953853671614,
+      "correlation": 0.6639106441291005,
+      "expected_left_minus_right": -0.001529229590845706,
+      "left_sd": 0.5129331047778564,
+      "right_sd": 0.4292726576953877
+    },
+    "ordinary-high-cpu": {
+      "rmse": 0.6709116561075221,
+      "correlation": 0.03654861516958628,
+      "expected_left_minus_right": 0.00011097475465782073,
+      "left_sd": 0.5315319116356609,
+      "right_sd": 0.4292726576953877
+    },
+    "ordinary-high-metal": {
+      "rmse": 0.6709132507130505,
+      "correlation": 0.03654954046345036,
+      "expected_left_minus_right": 0.00010146196370772405,
+      "left_sd": 0.5315343968420422,
+      "right_sd": 0.4292726576953877
+    },
+    "fast-sparse-cpu": {
+      "rmse": 0.3983913794187226,
+      "correlation": 0.6623314773712127,
+      "expected_left_minus_right": -0.001443203326887866,
+      "left_sd": 0.5194312088370362,
+      "right_sd": 0.4292726576953877
+    },
+    "fast-sparse-metal": {
+      "rmse": 0.39931740717725894,
+      "correlation": 0.6616754364844367,
+      "expected_left_minus_right": -0.0004065781094947219,
+      "left_sd": 0.520381009500173,
+      "right_sd": 0.4292726576953877
+    },
+    "fast-high-cpu": {
+      "rmse": 0.6716043153346734,
+      "correlation": 0.03607452465198964,
+      "expected_left_minus_right": 0.0014920310335606846,
+      "left_sd": 0.5322206769964608,
+      "right_sd": 0.4292726576953877
+    },
+    "fast-high-metal": {
+      "rmse": 0.671604312907545,
+      "correlation": 0.036074521333780724,
+      "expected_left_minus_right": 0.0014920187553276064,
+      "left_sd": 0.5322206724102485,
+      "right_sd": 0.4292726576953877
+    }
+  }
+}

@@ -1,0 +1,1 @@
+GRAM_CHECK entries=103814 max_abs=0.69921875 relative_frobenius=9.398682045481223e-6 max_normalized=2.9256335178415034e-5
