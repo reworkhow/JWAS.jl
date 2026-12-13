@@ -135,6 +135,7 @@ println()
             end
             include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
             include(joinpath(@__DIR__, "unit", "test_zero_coinclusion.jl"))
+            include(joinpath(@__DIR__, "unit", "test_starting_values.jl"))
             include(joinpath(@__DIR__, "unit", "test_random_term_variance_flags.jl"))
         end
 

@@ -6,6 +6,38 @@ end
 @inline bayesr_prior_row(π::AbstractVector, ::Integer) = π
 @inline bayesr_prior_row(π::AbstractMatrix, j::Integer) = view(π, j, :)
 
+function bayesr_initial_state(genotypes, effects, priors)
+    states = length(effects) == 1 ? ((1,), (2,), (3,), (4,)) : ANNOTATED_BAYESR_MT_STATES
+    return bayesr_initial_state(genotypes, effects, priors, states)
+end
+
+function bayesr_initial_state(genotypes, effects, priors, states)
+    # Prefer the point mass for zero starts, then larger scales to avoid
+    # unnecessarily inflating latent effects when alpha = sqrt(gamma) * beta.
+    order = sortperm(collect(states); by=state -> map(k -> isone(k) ? -Inf : -BAYESR_GAMMA[k], state))
+    classes = [ones(Int, length(trait)) for trait in effects]
+    beta = copy.(effects)
+    for j in eachindex(first(effects))
+        row = bayesr_prior_row(priors, j)
+        row[1] > 0 && all(trait -> iszero(trait[j]), effects) && continue
+        index = findfirst(order) do k
+            row[k] > 0 && all(t -> states[k][t] > 1 || iszero(effects[t][j]), eachindex(effects))
+        end
+        index === nothing && throw(ArgumentError(
+            "Starting marker effects for $(genotypes.name), marker $(genotypes.markerID[j]) require a positive-probability BayesR Pi class for every nonzero effect."))
+        state = states[order[index]]
+        for t in eachindex(effects)
+            classes[t][j] = state[t]
+            if state[t] > 1
+                beta[t][j] = effects[t][j] / sqrt(BAYESR_GAMMA[state[t]])
+                isfinite(beta[t][j]) || throw(ArgumentError(
+                    "Starting latent effect for $(genotypes.name), trait $(genotypes.trait_names[t]), marker $(genotypes.markerID[j]) must be finite in $(eltype(beta[t]))."))
+            end
+        end
+    end
+    return classes, beta
+end
+
 function bayesr_validate_priors(π::AbstractVector, nclasses::Integer, ::Integer)
     length(π) == nclasses || error("BayesR pi vector length $(length(π)) must match the number of mixture classes ($nclasses).")
     all(x -> x >= 0, π) || error("BayesR pi entries must be nonnegative.")

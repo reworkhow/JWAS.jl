@@ -79,13 +79,17 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
             if Mi.method=="GBLUP"
                 GBLUP_setup(Mi)
             end
-            Mi.β                  = [copy(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #partial marker effeccts used in BayesB
-            if !uses_joint_mt_bayesc(Mi, mme.nModels)
+            # Preserve the supported mixture states chosen for the starting effects.
+            if Mi.method != "BayesR"
+                Mi.β = copy.(Mi.α)
+            end
+            if Mi.δ === false
                 Mi.δ = [ones(eltype(Mi.α[trait]), Mi.nMarkers) for trait in 1:Mi.ntraits]
             end
             Mi.meanAlpha          = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
             Mi.meanAlpha2         = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
-            Mi.meanDelta          = [zero(Mi.δ[traiti]) for traiti = 1:Mi.ntraits] #inclusion indicator for marker effects
+            Mi.meanDelta          = Mi.method == "BayesR" ? [zeros(Float64, Mi.nMarkers) for _ in 1:Mi.ntraits] :
+                                                           zero.(Mi.δ)
             Mi.meanVara           = zero(mme.R.val)  #posterir mean of variance for marker effect
             Mi.meanVara2          = zero(mme.R.val)  #variable to save variance for marker effect
             Mi.meanScaleVara      = zero(mme.R.val) #variable to save Scale parameter for prior of marker effect variance
@@ -115,8 +119,6 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 end
             end
             if Mi.method == "BayesR"
-                Mi.δ = [ones(Int, Mi.nMarkers) for traiti = 1:Mi.ntraits]
-                Mi.meanDelta = [zeros(Float64, Mi.nMarkers) for traiti = 1:Mi.ntraits]
                 Mi.meanDeltaClass = [zeros(Float64, Mi.nMarkers, length(BAYESR_GAMMA)) for traiti = 1:Mi.ntraits]
                 if mme.MCMCinfo.printout_model_info == true
                     printstyled("BayesR gamma: $(Float64.(BAYESR_GAMMA))\n", bold=false, color=:green)

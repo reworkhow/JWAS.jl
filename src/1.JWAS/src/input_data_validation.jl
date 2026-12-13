@@ -491,23 +491,35 @@ function make_incidence_matrices(mme,df_whole,train_index)
     return df
 end
 
+# Validate in the sampler's precision. A finite Float64 can overflow in Float32.
+# Construct potentially expensive parameter labels only for an invalid entry.
+function checked_starting_values(label, values, n, ::Type{T}, description) where T
+    length(values) == n || throw(ArgumentError(
+        "Expected $n starting values for $description, got $(length(values))."))
+    result = Vector{T}(undef, n)
+    for (i, value) in enumerate(values)
+        value isa Real || throw(ArgumentError(
+            "Starting value $i for $(label(i)) must be a real number, got $(repr(value))."))
+        result[i] = T(value)
+        isfinite(result[i]) || throw(ArgumentError(
+            "Starting value $i for $(label(i)) must be finite in $T, got $(repr(value))."))
+    end
+    return result
+end
+
 function init_mixed_model_equations(mme,df,starting_value)
     getMME(mme,df)
-    ############################################################################
-    #starting value for non-marker location parameters (sol) can be provided
-    ############################################################################
+    T = mme.MCMCinfo.double_precision ? Float64 : Float32
     nsol = size(mme.mmeLhs,1)
-    #nsol = size(mme.mmeLhs,1)+sum((Mi.method != "GBLUP" ? Mi.nMarkers : Mi.nObs) for Mi in mme.M)*mme.nModels
-    if starting_value == false #no starting values
-        mme.sol = zeros((mme.MCMCinfo.double_precision ? Float64 : Float32),nsol)
-    else            #besure type is Float64
+    if starting_value === false
+        mme.sol = zeros(T,nsol)
+    else
         printstyled("Starting values are provided. The order of starting values for location parameters\n",
         "should be the order of location parameters in the Mixed Model Equation for all traits (This can be\n",
         "obtained by getNames(model)).\n",bold=false,color=:green)
-        if length(starting_value) != nsol
-            error("length of starting values for non-marker location parameters is wrong.")
+        mme.sol = checked_starting_values(starting_value, nsol, T, "non-marker location parameters") do i
+            getNames(mme)[i]
         end
-        mme.sol = map((mme.MCMCinfo.double_precision ? Float64 : Float32),starting_value)
     end
     ############################################################################
     #starting value marker effects
@@ -515,17 +527,23 @@ function init_mixed_model_equations(mme,df,starting_value)
     if mme.M != 0
         for Mi in mme.M
             nsol = Mi.method != "GBLUP" ? Mi.nMarkers : Mi.nObs
-            if Mi.α == false
-                Mi.α = zeros((mme.MCMCinfo.double_precision ? Float64 : Float32),nsol*Mi.ntraits)
+            if Mi.α === false
+                Mi.α = [zeros(T, nsol) for _ in 1:Mi.ntraits]
             else
-                if length(Mi.α) != nsol*Mi.ntraits
-                    error("length of starting values for marker effects is wrong.")
+                starts = checked_starting_values(Mi.α, nsol * Mi.ntraits, T, "marker effects of $(Mi.name)") do i
+                    trait, marker = divrem(i - 1, nsol)
+                    id = Mi.method == "GBLUP" ? Mi.obsID[marker + 1] : Mi.markerID[marker + 1]
+                    "$(Mi.name), trait $(Mi.trait_names[trait + 1]), marker $id"
                 end
-                Mi.α = map((mme.MCMCinfo.double_precision ? Float64 : Float32),Mi.α)
+                Mi.α = [starts[(t-1)*nsol+1:t*nsol] for t in 1:Mi.ntraits]
             end
-            Mi.α = [Mi.α[(traiti-1)*nsol+1:traiti*nsol] for traiti = 1:Mi.ntraits]
-            if uses_joint_mt_bayesc(Mi, mme.nModels) && mme.MCMCinfo.RRM == false
-                Mi.δ = mt_bayesc_initial_indicators(Mi)
+            mme.MCMCinfo.RRM == false || continue
+            if Mi.method in ("BayesB", "BayesC") && !Mi.G.constraint
+                Mi.δ = Mi.ntraits == 1 ? [bayesabc_initial_indicators(Mi, only(Mi.α), Mi.π)] :
+                                         mt_bayesabc_initial_indicators(Mi)
+            elseif Mi.method == "BayesR"
+                priors = Mi.annotations === false ? Mi.π : Mi.annotations.snp_pi
+                Mi.δ, Mi.β = bayesr_initial_state(Mi, Mi.α, priors)
             end
         end
     end

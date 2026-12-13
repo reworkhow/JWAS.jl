@@ -152,10 +152,10 @@ end
       Before fitting and during sampling, the remaining marker traces, including per-SNP variance
       and pi samples, must fit within `disk_guard_ratio` (default 0.80) of available output disk space.
       Other files, including marker variances, pi and breeding values, follow `output_samples_frequency`.
-    * The `starting_value` can be provided as a vector for all location parameteres and marker effects, defaulting to `0.0`s.
-      The order of starting values for location parameters and marker effects should be the order of location parameters in
-      the Mixed Model Equation for all traits (This can be obtained by getNames(model)) and then markers for all traits (all
-      markers for trait 1 then all markers for trait 2...).
+    * Set `starting_value` here for non-marker location parameters in `getNames(model)` order.
+      Set marker starts separately with `get_genotypes(starting_value=...)`, in retained
+      marker order for trait 1, then trait 2, and so on. Starts default to zero and
+      must be finite at the precision used by the sampler.
     * Miscellaneous Options
         * Priors are updated every `update_priors_frequency` iterations, defaulting to `0`.
 * Methods
@@ -440,7 +440,6 @@ function runMCMC(mme::MME,df;
                 if Mi.storage_mode == :dense
                     Mi.genotypes = tofloat64_if_needed(Mi.genotypes)
                 end
-                Mi.α         = tofloat64_if_needed(Mi.α)
             end
         end
         for random_term in mme.rndTrmVec

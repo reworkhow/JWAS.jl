@@ -91,7 +91,7 @@ function validate_mt_bayesc_pi(genotypes, ntraits)
     return nothing
 end
 
-function mt_bayesc_initial_indicators(genotypes)
+function mt_bayesabc_initial_indicators(genotypes)
     effects = genotypes.α
     ntraits = genotypes.ntraits
     effect_type = eltype(first(effects))
@@ -107,7 +107,7 @@ function mt_bayesc_initial_indicators(genotypes)
         index = findfirst(state -> all(trait -> state[trait] == 1 || iszero(effects[trait][marker]),
                                        1:ntraits), states)
         if index === nothing
-            throw(ArgumentError("Starting marker effects for marker $(genotypes.markerID[marker]) require a positive-probability Pi state that includes every trait with a nonzero effect."))
+            throw(ArgumentError("Starting marker effects for $(genotypes.name), marker $(genotypes.markerID[marker]) require a positive-probability Pi state that includes every trait with a nonzero effect."))
         end
         state = states[index]
         for trait in 1:ntraits

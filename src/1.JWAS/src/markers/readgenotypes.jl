@@ -213,6 +213,9 @@ O3,0,0,2,1,1
   still checks the full matrix for positive definiteness. This initialization
   places no restriction on subsequent covariance draws. Supply a valid marker
   covariance directly with `G_is_marker_variance=true` to choose a different value.
+* Supply `starting_value` in retained marker order, one full set of markers per
+  trait. Values must be finite at the sampler precision and compatible with
+  the starting inclusion probabilities. The default marker effects are zero.
 * Scale parameter for prior of marker effect variance is estimated if `estimate_scale` = true, defaulting to `false`.
 * `annotations` enables annotation-aware BayesC/BayesR. Supply a numeric matrix with one row per raw marker; JWAS prepends an intercept column internally after marker QC/filtering.
   `get_genotypes` validates and stores this raw annotation information. If a method's annotation prior depends on the eventual number of traits
@@ -308,7 +311,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         println("Genotype informatin:")
         println("#markers: ",backend.nMarkers,"; #individuals: ",backend.nObs," (storage=:stream)")
 
-        if starting_value != false
+        if starting_value !== false
             printstyled("Starting values are provided for marker efffects. The order of starting values should be\n",
             "markers for each traits (all markers for trait 1 then all markers for trait 2...)\n",bold=false,color=:green)
             nsol = backend.nMarkers
@@ -393,7 +396,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         if G_is_marker_variance == true
             error("Genetic variance is required.")
         end
-        if starting_value != false
+        if starting_value !== false
             error("starting values are not supported for GBLUP now.")
         end
     end
@@ -470,7 +473,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     println("#markers: ",(isGRM ? 0 : size(genotypes.genotypes,2)),"; #individuals: ",size(genotypes.genotypes,1))
 
     #starting values for marker effects
-    if starting_value != false
+    if starting_value !== false
         printstyled("Starting values are provided for marker efffects. The order of starting values should be\n",
         "markers for each traits (all markers for trait 1 then all markers for trait 2...)\n",bold=false,color=:green)
         nsol = (method != "GBLUP" ? nMarkers : nObs)

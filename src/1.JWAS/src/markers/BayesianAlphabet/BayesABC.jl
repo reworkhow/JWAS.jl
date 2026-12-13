@@ -32,6 +32,19 @@ end
     return fill(π, nMarkers)
 end
 
+function bayesabc_initial_indicators(genotypes, effects::AbstractVector{T}, π) where T
+    exclusion = bayesabc_pi_vector(π, length(effects))
+    indicators = ones(T, length(effects))
+    for j in eachindex(effects, exclusion)
+        if isone(exclusion[j])
+            iszero(effects[j]) || throw(ArgumentError(
+                "Starting marker effect for $(genotypes.name), trait $(only(genotypes.trait_names)), marker $(genotypes.markerID[j]) must be zero when Pi excludes this marker."))
+            indicators[j] = zero(T)
+        end
+    end
+    return indicators
+end
+
 @inline function bayesabc_draw_marker!(α,β,δ,
                                        j::Int,
                                        xRinvy,
