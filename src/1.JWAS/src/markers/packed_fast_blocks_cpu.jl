@@ -78,10 +78,7 @@ function build_cpu_fast_block_grams!(grams, w)
             error("Invalid packed CPU Gram cross-products in block $block.")
         end
         for k in 1:count
-            expected = backend.xpRinvx[first_marker+k-1]
-            if !isapprox(gram[k, k], expected; rtol=1f-3, atol=0.05f0)
-                error("Packed CPU Gram diagonal disagrees with the packed marker norm in block $block, marker $(first_marker+k-1).")
-            end
+            checked_fast_block_norm(gram[k, k], backend, first_marker+k-1, block)
         end
         offset += count^2
     end
@@ -98,10 +95,10 @@ function make_cpu_fast_block_workspace(backend::Packed2BitBackend, starts, cache
         cache_status = load_or_build_fast_gram!(w.grams, backend, w.block_starts, cache_path) do grams
             build_cpu_fast_block_grams!(grams, w)
         end
+        set_fast_block_diagonals!(w)
         if cache_path !== nothing
             println("Packed CPU fast-block Gram cache $(cache_status) at $(cache_path).")
         end
-        set_fast_block_diagonals!(w)
     catch
         release_cpu_fast_block_buffers!(w)
         rethrow()

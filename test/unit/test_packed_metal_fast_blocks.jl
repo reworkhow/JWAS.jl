@@ -180,20 +180,20 @@ if get(ENV, "RUN_METAL_TESTS", "false") == "true"
                 @test occursin("block layout", incompatible)
                 @test read(cache) == original
 
-                means_file = prefix * ".mean.f32"
-                original_means = read(means_file)
-                changed_means = copy(original_means)
-                changed_means[1] = xor(changed_means[1], 0x01)
-                changed_input = try
-                    write(means_file, changed_means)
-                    metal_block_test_error() do
-                        run_metal_block_test(prefix, phenotypes, joinpath(tmpdir, "changed-input");
-                                             fast_blocks=3, packed_gram_cache=cache, starting_value)
+                # Mutate loaded inputs in isolation so the Gram header is tested
+                # even when the streaming manifest authenticates its sidecars.
+                backend = JWAS.load_streaming_backend(prefix)
+                try
+                    extension = Base.get_extension(JWAS, :JWASMetalExt)
+                    for values in (backend.marker_means, backend.xpRinvx)
+                        saved = values[1]
+                        values[1] = nextfloat(saved)
+                        @test_throws r"genotype input" extension.make_fast_block_workspace(backend, [1, 4, 7], cache)
+                        values[1] = saved
                     end
                 finally
-                    write(means_file, original_means)
+                    JWAS.close_streaming_backend!(backend)
                 end
-                @test occursin("genotype input", changed_input)
                 @test read(cache) == original
 
                 damaged_cache = joinpath(tmpdir, "damaged.gram")

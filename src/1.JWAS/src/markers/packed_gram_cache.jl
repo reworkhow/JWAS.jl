@@ -1,7 +1,7 @@
 import SHA
 
 const FAST_GRAM_MAGIC = "JWASGRM\0"
-const FAST_GRAM_VERSION = UInt32(3)
+const FAST_GRAM_VERSION = UInt32(4)
 const FAST_GRAM_CHECKSUM_BYTES = 32
 
 fast_gram_file_identity(info) = (UInt64(info.device), UInt64(info.inode),
@@ -22,6 +22,7 @@ function fast_gram_header(grams, backend, block_starts)
           UInt64(backend.nMarkers), UInt64(backend.stride_bytes), UInt8(backend.centered),
           UInt64(length(grams)), UInt64(length(block_starts)))
     write(header, SHA.sha256(reinterpret(UInt8, backend.marker_means)))
+    write(header, SHA.sha256(reinterpret(UInt8, backend.xpRinvx)))
     write(header, SHA.sha256(reinterpret(UInt8, block_starts)))
     return take!(header)
 end
@@ -31,7 +32,7 @@ function read_fast_gram_cache!(grams, path, header)
     open(path, "r") do io
         expected_size = length(header) + FAST_GRAM_CHECKSUM_BYTES + sizeof(grams)
         if stat(io).size != expected_size
-            throw(ArgumentError("Packed Gram cache has an invalid length for this fit: $path"))
+            throw(ArgumentError("Packed Gram cache has an invalid length for this fit or uses an older format. Choose a new cache path to rebuild it: $path"))
         end
         if read(io, length(header)) != header
             throw(ArgumentError("Packed Gram cache is incompatible with the genotype input or block layout: $path"))
@@ -117,13 +118,27 @@ function fast_block_gram_shape(backend, block_starts)
     return max_width, entries
 end
 
+function checked_fast_block_norm(observed, backend, marker, block)
+    expected = backend.xpRinvx[marker]
+    # The converter, BLAS and Metal sum Float32 products in different orders.
+    # Both operands are squared norms, including zero for constant columns.
+    limit = 4f0 * backend.nObs
+    if !(0f0 <= observed <= limit && 0f0 <= expected <= limit &&
+         isapprox(observed, expected; rtol=1f-3, atol=0.05f0))
+        throw(ArgumentError("Packed Gram diagonal disagrees with the packed marker norm in block $block, marker $marker."))
+    end
+    return expected
+end
+
 function set_fast_block_diagonals!(w)
-    # Match each projection update to the packed column norm used in the conditional.
+    # The cache stores the raw decoded products. Validate them before using
+    # the exact norm from the sampler's conditional for projection updates.
     offset = 0
     for (block, first_marker) in enumerate(w.block_starts)
         count = marker_block_width(w.backend, w.block_starts, block)
         for k in 1:count
-            w.grams[offset + (k-1)*count + k] = w.backend.xpRinvx[first_marker+k-1]
+            index = offset + (k-1)*count + k
+            w.grams[index] = checked_fast_block_norm(w.grams[index], w.backend, first_marker+k-1, block)
         end
         offset += count^2
     end

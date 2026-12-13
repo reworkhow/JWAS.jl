@@ -5,7 +5,7 @@ using LinearAlgebra: BLAS, mul!
 using ProgressMeter: @showprogress
 
 using JWAS: marker_block_width, fast_block_gram_shape, load_or_build_fast_gram!,
-            set_fast_block_diagonals!
+            checked_fast_block_norm, set_fast_block_diagonals!
 
 struct MetalPackedWorkspace{G,H}
     backend::JWAS.Packed2BitBackend
@@ -201,10 +201,7 @@ function build_fast_block_grams!(grams, w)
                 end
                 for k in 1:count
                     observed = grams[destination + (k-1)*(count+1)]
-                    expected = backend.xpRinvx[first_marker+k-1]
-                    if !isapprox(observed, expected; rtol=1f-3, atol=0.05f0)
-                        error("Packed Metal Gram diagonal disagrees with the packed marker norm in block $block, marker $(first_marker+k-1).")
-                    end
+                    checked_fast_block_norm(observed, backend, first_marker+k-1, block)
                 end
                 destination += count^2
             end
@@ -223,10 +220,10 @@ function make_fast_block_workspace(backend::JWAS.Packed2BitBackend, block_starts
     cache_status = load_or_build_fast_gram!(grams, backend, block_starts, cache_path) do gram_values
         build_fast_block_grams!(gram_values, w)
     end
+    set_fast_block_diagonals!(w)
     if cache_path !== nothing
         println("Packed Metal fast-block Gram cache $(cache_status) at $(cache_path).")
     end
-    set_fast_block_diagonals!(w)
     return w
 end
 

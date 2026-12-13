@@ -130,6 +130,62 @@ end
             @test read(damaged_path) == damaged
         end
 
+        @testset "Gram caches bind and check the marker norms" begin
+            # A legacy manifest has no sidecar checksum. Give it an isolated norm
+            # file to exercise cache validation independently of manifest checks.
+            legacy = joinpath(tmpdir, "legacy")
+            meta = JWAS._read_streaming_manifest(prefix * ".meta")
+            norms = read!(meta["xp_path"], Vector{Float32}(undef, p))
+            meta["version"] = "1"
+            meta["xp_path"] = legacy * ".xpRinvx.f32"
+            fields = ("version", "data_path", "obs_path", "marker_path", "mean_path", "xp_path",
+                      "afreq_path", "nObs", "nMarkers", "stride_bytes", "centered", "sum2pq")
+            JWAS._write_streaming_manifest(legacy * ".meta", [key => meta[key] for key in fields])
+            starts = [1, 5, 9]
+            norm_cache = joinpath(tmpdir, "norms.gram")
+            write(meta["xp_path"], norms)
+            backend = JWAS.load_streaming_backend(legacy)
+            try
+                JWAS.make_cpu_fast_block_workspace(backend, starts, norm_cache)
+            finally
+                JWAS.close_streaming_backend!(backend)
+            end
+            original = read(norm_cache)
+            for last_norm in (nextfloat(last(norms)), 1000f0 * last(norms))
+                altered = copy(norms)
+                altered[end] = last_norm
+                write(meta["xp_path"], altered)
+                backend = JWAS.load_streaming_backend(legacy)
+                try
+                    @test backend.xpRinvx == altered
+                    @test_throws r"incompatible" JWAS.make_cpu_fast_block_workspace(backend, starts, norm_cache)
+                    @test read(norm_cache) == original
+                    if last_norm > 2 * last(norms)
+                        fresh_path = joinpath(tmpdir, "rejected.gram")
+                        @test_throws r"diagonal.*norm" JWAS.make_cpu_fast_block_workspace(backend, starts, fresh_path)
+                        @test !ispath(fresh_path)
+                    end
+                finally
+                    JWAS.close_streaming_backend!(backend)
+                end
+            end
+
+            # Even a checksum-valid cache must agree with the sidecar before
+            # its raw diagonals are replaced, including the final partial block.
+            backend = JWAS.load_streaming_backend(prefix)
+            try
+                workspace = JWAS.make_cpu_fast_block_workspace(backend, starts, norm_cache)
+                grams = copy(workspace.grams)
+                path = joinpath(tmpdir, "wrong-diagonal.gram")
+                header = JWAS.fast_gram_header(grams, backend, starts)
+                grams[end] = 0f0
+                write(path, header, JWAS.SHA.sha256(reinterpret(UInt8, grams)), grams)
+                @test_throws r"diagonal.*norm.*marker 10" JWAS.make_cpu_fast_block_workspace(backend, starts, path)
+            finally
+                JWAS.close_streaming_backend!(backend)
+            end
+        end
+
         @testset "Explicit irregular blocks agree with dense BayesC" begin
             settings = (; fast_blocks=[1, 3, 7], chain_length=4, seed=314, pi=0.65)
             dense = fit("dense"; storage=:dense, settings...)
