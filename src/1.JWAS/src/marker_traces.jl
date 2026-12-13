@@ -1,6 +1,6 @@
 # Text estimates include a delimiter per value. Use wide arithmetic because a
 # trace can contain many more values than fit in a single in-memory matrix.
-const MARKER_TRACE_OPT_IN_BYTES = Int128(1) << 30
+const MARKER_TRACE_WARNING_BYTES = Int128(1) << 30
 
 function marker_id_bytes(id)
     # Match the escaping used by writedlm with comma separators.
@@ -56,7 +56,7 @@ function check_marker_trace_space(required, ratio, path; available=trace_availab
     return nothing
 end
 
-function plan_marker_traces(mme, requested, frequency, ratio, sem)
+function plan_marker_traces(mme, requested, frequency, ratio, sem; disk_options...)
     info = mme.MCMCinfo
     frequency > 0 || throw(ArgumentError("marker_trace_frequency must be positive."))
     0 <= ratio <= 1 || throw(ArgumentError("disk_guard_ratio must be between 0 and 1."))
@@ -71,17 +71,14 @@ function plan_marker_traces(mme, requested, frequency, ratio, sem)
     enabled && draws == 0 && throw(ArgumentError("marker_trace_frequency leaves no marker-effect draws. Reduce it or set output_marker_effect_samples=false."))
     space = marker_trace_space(mme, draws, sem)
     estimated_bytes = space.estimated_bytes
-    if requested === nothing && estimated_bytes >= MARKER_TRACE_OPT_IN_BYTES
-        throw(ArgumentError(
-            "Marker-effect traces would use an estimated $(format_bytes_human(estimated_bytes)) for $draws draws. " *
-            "At 1 GiB or more, explicitly set output_marker_effect_samples=true to write them, " *
-            "set it to false to keep only marker summaries, or increase marker_trace_frequency."))
-    end
     parameter_frequency = info.output_samples_frequency
     parameter_bytes = div(passes, parameter_frequency) * space.parameter_row_bytes
     total = estimated_bytes + parameter_bytes
-    total > 0 && check_marker_trace_space(total, ratio, abspath(info.output_folder, ".."))
-    if parameter_bytes >= MARKER_TRACE_OPT_IN_BYTES
+    total > 0 && check_marker_trace_space(total, ratio, abspath(info.output_folder, ".."); disk_options...)
+    if estimated_bytes >= MARKER_TRACE_WARNING_BYTES
+        @warn "Marker-effect traces will use an estimated $(format_bytes_human(estimated_bytes)) for $draws draws. Continuing with the requested output schedule."
+    end
+    if parameter_bytes >= MARKER_TRACE_WARNING_BYTES
         @warn "Per-marker variance or pi samples alone may use $(format_bytes_human(parameter_bytes)). These files follow output_samples_frequency even when marker-effect traces are disabled."
     end
     return (; frequency, draws, ratio, space..., parameter_frequency, parameter_bytes)
