@@ -365,13 +365,75 @@ Set `output_marker_effect_samples=false` to skip marker-effect traces and
 keep the same posterior summaries. SEM requires paired marker and structural
 coefficient draws, so it requires marker traces with matching intervals.
 
+### Binary marker-effect samples
+
+Text remains the default. To save complete draws in binary, set
+`marker_trace_format=:binary`. For a model with the genotype term `geno`
+and trait `y`, the following example saves 400 draws after burn-in.
+
+```julia
+out = runMCMC(model, phenotypes;
+              chain_length=500, burnin=100, output_samples_frequency=1,
+              marker_trace_format=:binary, output_folder="binary_fit")
+file = joinpath("binary_fit", "MCMC_samples_marker_effects_geno_y.jwas")
+info = marker_trace_info(file)
+info.marker_ids
+info.iterations
+subset = read_marker_effects(file; draws=1:10, markers=1:5)
+frequencies = GWAS(file)
+windows = GWAS(model, "map.csv", file; window_size="1 Mb")
+```
+
+Use the actual output folder reported by the fit. JWAS creates one file per
+genotype term and trait. For two traits, use
+`GWAS(model, "map.csv", first_file, second_file; genetic_correlation=true)`.
+The model and sorted map must identify every retained marker exactly once.
+Additional map rows removed during QC are ignored. For packed genotypes,
+keep the model's streaming backend open for the window analysis.
+
+`read_marker_effects(file)` returns the full draws-by-markers matrix, which
+can be much larger than the file. Draw and column numbers are one-based.
+You can also select marker IDs with `markers=["rs2", "rs7"]`. For an analysis
+that needs one draw at a time, use the iterator.
+
+```julia
+each_marker_draw(file) do draws
+    for (pass, effects) in zip(info.iterations, draws)
+        println(pass, " ", count(!iszero, effects))
+    end
+end
+```
+
+JWAS stores marker IDs and the sampling schedule once. It picks the smallest
+payload for each draw using the actual number of effects to store. A sparse
+draw stores column indices and values. A bitmap stores one bit per marker
+and a list of values. A dense draw stores all values. Each preserves the
+original Float32 or Float64 precision, including signed zeros. The reader
+checks the file version, byte order and checksums. Use
+`export_marker_effects(file, "effects.csv")` to create a text copy.
+
+Binary GWAS reads one draw at a time. Window calculations match the numeric
+values that the existing text reader would parse. The window statistics and
+optional local breeding values still require their own working memory.
+Window boundaries include the start and exclude the end. A marker at the
+end belongs to the next window. Sliding windows restart at the first marker
+of each chromosome. This can change results from older versions that
+carried a column index across chromosome boundaries.
+
+SEM reads the complete direct traces into memory during post-processing
+and keeps its derived indirect and overall samples in text format.
+Variance and inclusion-probability samples also remain in text format.
+
+### Disk checks
+
 When estimated marker-effect traces reach 1 GiB, JWAS logs a warning and
 continues without prompting or changing the sampling schedule. In a Slurm
 batch job, look for the warning in `slurm-<jobid>.out` or the file selected
 with `#SBATCH --error` if you redirect standard error.
 
-JWAS budgets 16 bytes per Float32 value
-or 26 per Float64 value including separators, plus marker headers. Actual
+For text, JWAS budgets 16 bytes per Float32 value or 26 per Float64 value
+including separators, plus marker headers. For binary files the budget uses
+the dense upper bound, including headers and checksums. Actual
 file size varies. JWAS checks free space before creating the output folder,
 again after workspace setup and periodically while writing. If estimated
 remaining marker traces exceed `disk_guard_ratio` of available space on the

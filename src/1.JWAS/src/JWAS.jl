@@ -14,6 +14,7 @@ const BAYESR_GAMMA = Float64[0.0, 0.01, 0.1, 1.0]
 #Models
 include("types.jl")
 include("mcmc_schedule.jl")
+include("binary_marker_traces.jl")
 include("marker_traces.jl")
 include("variance_priors.jl")
 include("markers/annotation_setup.jl")
@@ -126,6 +127,7 @@ end
             output_folder                     = "results",
             output_marker_effect_samples::Union{Bool,Nothing} = nothing,
             marker_trace_frequency::Integer    = output_samples_frequency,
+            marker_trace_format::Symbol        = :text,
             disk_guard_ratio::Real             = 0.80,
             output_samples_for_all_parameters = false,
             ##for deprecated JWAS
@@ -140,6 +142,9 @@ end
     * Posterior summaries and parameter samples use every `output_samples_frequency` post-burn-in pass.
       At least one draw must remain. The result `output["MCMC metadata"]` and `MCMC_metadata.txt`
       give the effective pass count, retained draws, marker trace count and estimated trace bytes.
+    * `marker_trace_format=:text` writes comma-delimited samples. Use `:binary` for a lossless
+      `.jwas` file per genotype term and trait. Each draw uses the smallest of three encodings.
+      Read it with `read_marker_effects` or `each_marker_draw`, or pass the file directly to `GWAS`.
     * `marker_trace_frequency` independently sets the interval in post-burn-in passes between
       marker-effect samples. It defaults to `output_samples_frequency`. SEM requires matching intervals.
       Set `output_marker_effect_samples=false` to keep marker summaries without writing effect traces.
@@ -229,6 +234,7 @@ function runMCMC(mme::MME,df;
                 output_folder                     = "results",
                 output_marker_effect_samples::Union{Bool,Nothing} = nothing,
                 marker_trace_frequency::Integer    = output_samples_frequency,
+                marker_trace_format::Symbol        = :text,
                 disk_guard_ratio::Real             = 0.80,
                 output_samples_for_all_parameters = false,
                 #for deprecated JWAS
@@ -363,7 +369,7 @@ function runMCMC(mme::MME,df;
     mme.MCMCinfo.chain_length = schedule.passes
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
     trace = plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
-                               disk_guard_ratio, causal_structure !== false)
+                               disk_guard_ratio, causal_structure !== false; format=marker_trace_format)
     mme.MCMCinfo.marker_trace = trace
 
     mkdir(output_folder)
@@ -626,7 +632,8 @@ function runMCMC(mme::MME,df;
         requested_chain_length=[chain_length], effective_passes=[schedule.passes],
         burnin=[burnin], output_samples_frequency=[output_samples_frequency],
         retained_draws=[schedule.retained_draws], marker_trace_frequency=[trace.frequency],
-        marker_trace_draws=[trace.draws], estimated_marker_trace_bytes=[trace.estimated_bytes],
+        marker_trace_format=[string(trace.format)], marker_trace_draws=[trace.draws],
+        estimated_marker_trace_bytes=[trace.estimated_bytes],
         estimated_marker_parameter_bytes=[trace.parameter_bytes])
     for (key,value) in mme.output
       CSV.write(output_folder*"/"*replace(key," "=>"_")*".txt",value)
@@ -642,7 +649,7 @@ function runMCMC(mme::MME,df;
     printstyled("\n\nThe version of Julia and Platform in use:\n\n",bold=true)
     versioninfo()
     printstyled("\n\nThe analysis has finished. Results are saved in the returned ",bold=true)
-    printstyled("variable and text files. MCMC samples are saved in text files.\n\n\n",bold=true)
+    printstyled("variable and output files.\n\n\n",bold=true)
 
     # make MCMC samples for indirect marker effect
     if causal_structure != false
@@ -739,6 +746,7 @@ function getMCMCinfo(mme)
     @printf("%-30s %20s\n","output_marker_effect_samples",MCMCinfo.output_marker_effect_samples ? "true" : "false")
     if !isnothing(MCMCinfo.marker_trace) && MCMCinfo.marker_trace.draws > 0
         @printf("%-30s %20d\n","marker_trace_frequency",MCMCinfo.marker_trace.frequency)
+        @printf("%-30s %20s\n","marker_trace_format",string(MCMCinfo.marker_trace.format))
         @printf("%-30s %20s\n","estimated marker trace size",format_bytes_human(MCMCinfo.marker_trace.estimated_bytes))
     end
     # @printf("%-30s %20s\n","constraint",MCMCinfo.constraint ? "true" : "false")

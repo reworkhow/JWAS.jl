@@ -353,6 +353,7 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
   required > 0 && check_marker_trace_space(required, trace.ratio, mme.MCMCinfo.output_folder)
 
   outvar = ["residual_variance"]
+  binary_files = Set{String}()
   if mme.pedTrmVec != 0
       push!(outvar,"polygenic_effects_variance")
   end
@@ -362,7 +363,9 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
         if mme.MCMCinfo.output_marker_effect_samples
             geno_names = mme.MCMCinfo.RRM == false ? Mi.trait_names : string.(mme.lhsVec)
             for traiti in geno_names
-                push!(outvar,"marker_effects_"*Mi.name*"_"*traiti)
+                key = "marker_effects_"*Mi.name*"_"*traiti
+                push!(outvar, key)
+                trace.format === :binary && push!(binary_files, key)
             end
         end
         push!(outvar,"marker_effects_variances"*"_"*Mi.name)
@@ -407,7 +410,8 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
   end
 
   for i in outvar
-      file_i    = file_name*"_"*replace(i,":"=>".")*".txt" #replace ":" by "." to avoid reserved characters in Windows
+      extension = i in binary_files ? ".jwas" : ".txt"
+      file_i = file_name*"_"*replace(i,":"=>".")*extension
       if isfile(file_i)
         printstyled("The file "*file_i*" already exists!!! It is overwritten by the new output.\n",bold=false,color=:red)
       else
@@ -440,8 +444,14 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
     for Mi in mme.M
         if mme.MCMCinfo.output_marker_effect_samples
             geno_names = mme.MCMCinfo.RRM == false ? Mi.trait_names : string.(mme.lhsVec)
-            for traiti in geno_names
-                writedlm(outfile["marker_effects_"*Mi.name*"_"*traiti],transubstrarr(Mi.markerID),',')
+            for (j, traiti) in enumerate(geno_names)
+                io = outfile["marker_effects_"*Mi.name*"_"*traiti]
+                if trace.format === :binary
+                    _write_trace_header(io, Mi.markerID, Mi.name, traiti, eltype(Mi.α[j]),
+                                        trace.draws, mme.MCMCinfo.burnin, trace.frequency)
+                else
+                    writedlm(io, transubstrarr(Mi.markerID), ',')
+                end
             end
         end
     end
