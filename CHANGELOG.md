@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.3.2 — 2026-12-13
+
+- Speed up ordinary packed CPU sweeps for all supported single-trait methods
+  and both multi-trait BayesC samplers. The shared decoder reads up to 32 SNPs
+  at once and preserves the order of marker draws and residual updates (#209).
+  See the [50,000 × 50,000 benchmark](benchmarks/reports/2026-12-13-packed-cpu-209/README.md).
+- Compute packed SNP statistics from exact genotype counts to avoid losing
+  precision for nearly constant markers (#205). **To apply this correction to
+  an existing panel**, rebuild it from the original calls. If you use a saved
+  Gram cache, select a new `packed_gram_cache` path for the rebuilt panel.
+- Use Cholesky solves for packed multi-trait BayesC sampler II to improve
+  numerical stability when scoring inclusion patterns (#206).
+- Accumulate posterior variances directly for more reliable standard deviations
+  in ordinary and random regression models. Float32 fits use an additional
+  8 MB per million markers per trait for marker summaries (#207).
+- Read quoted sample IDs, marker IDs and genotype calls in CSV input (#204).
+- Use each genotype term's name when reading marker traces and writing
+  summaries for structural equation models (#203).
+- Document how to pass non-marker starting values to `runMCMC` and marker
+  starting values to `get_genotypes` after SNP filtering (#208).
+
 ## v3.3.1 — 2026-12-13
 
 - Build independent models from one `get_genotypes` input. Each model owns its
