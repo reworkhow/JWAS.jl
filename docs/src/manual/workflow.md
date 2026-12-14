@@ -367,6 +367,25 @@ out=runMCMC(model,phenotypes)
 On line 1, MCMC samples from `runMCMC` for `x2` is saved to a file, where each row represents one sample from the MCMC.
 On line 2, a multi-trait BayesC analysis is performed with `model` and `phenotypes` as had been defined in step 1-6.
 
+Keep `update_priors_frequency=0` (the default). JWAS rejects nonzero values
+before fitting. The sampler can still estimate variance components under
+the priors specified for the model.
+
+### Partially observed traits
+
+If an individual has a record for one trait but lacks another, keep
+`missing_phenotypes=true` (the default) for multi-trait marker models.
+JWAS samples the missing values conditionally on the observed traits.
+With imputation disabled, marker models require complete training records.
+Individuals missing all modeled traits stay outside the training set.
+Structural equation models always disable imputation.
+
+With dense genotypes and `heterogeneous_residuals=true`, the phenotype
+column `weights` scales the residual covariance for each individual.
+For example, a weight of 4 doubles the conditional standard deviation
+of an imputed residual. Its conditional mean stays the same. Packed
+genotypes require unit weights.
+
 ### Starting values for two traits
 
 Pass marker effects to `get_genotypes` and other location parameters to
