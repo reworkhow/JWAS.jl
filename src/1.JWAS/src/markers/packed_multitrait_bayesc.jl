@@ -2,21 +2,25 @@
 # conditional draws use the same joint priors and covariance model as dense BayesC.
 function packed_mt_bayesc_state(geno, vare, rhs_type=eltype(first(geno.α)))
     prior, sampler_mode = mt_bayesc_block_context(geno, geno.ntraits)
-    residual_precision = inv(vare)
     conditional = if sampler_mode === :II
+        # Form symmetric precisions once per sweep. Using Float64 here matters
+        # when highly correlated traits make the covariance ill-conditioned.
+        residual_precision = inv(cholesky(Symmetric(Matrix{Float64}(vare))))
+        marker_precision = inv(cholesky(Symmetric(Matrix{Float64}(geno.G.val))))
         labels = collect(keys(geno.π))
-        # Dense sampler II stores these products in Float64 for both precisions.
-        lhs = [Matrix{Float64}(Diagonal(label) * residual_precision * Diagonal(label)) for label in labels]
-        rhs = [Matrix{Float64}(residual_precision * Diagonal(label)) for label in labels]
-        (; labels, lhs, rhs, log_probs=zeros(length(labels)), probs=zeros(length(labels)),
-           candidates=Matrix{Float64}(undef, geno.ntraits, length(labels)),
-           noise=zeros(geno.ntraits))
+        # Reuse factor storage and work vectors across markers.
+        n = geno.ntraits
+        (; labels, projected=zeros(n),
+           factors=[Matrix{Float64}(undef, n, n) for _ in labels],
+           transformed=[zeros(n) for _ in labels], noise=zeros(n),
+           log_probs=zeros(length(labels)), probs=zeros(length(labels)))
     else
+        residual_precision = inv(vare)
+        marker_precision = inv(geno.G.val)
         nothing
     end
     effect_type = eltype(first(geno.α))
-    return (; geno, prior, conditional, residual_precision,
-            marker_precision=inv(geno.G.val),
+    return (; geno, prior, conditional, residual_precision, marker_precision,
             rhs=zeros(rhs_type, geno.ntraits), beta=zeros(effect_type, geno.ntraits),
             indicators=zeros(eltype(first(geno.δ)), geno.ntraits),
             effects=zeros(effect_type, geno.ntraits), changes=zeros(effect_type, geno.ntraits))
@@ -80,14 +84,30 @@ end
 # Sampler II draws a state jointly, allowing restricted sets of inclusion labels.
 function packed_mt_bayesc_draw!(state, marker, norm, conditional::NamedTuple)
     randn!(conditional.noise)
+    n = length(state.beta)
+    mul!(conditional.projected, state.residual_precision, state.rhs)
     for (i, label) in enumerate(conditional.labels)
-        lhs = conditional.lhs[i] * norm + state.marker_precision
-        rhs = transpose(conditional.rhs[i]) * state.rhs
-        covariance = inv(lhs)
-        mean = covariance * rhs
-        conditional.log_probs[i] =
-            -0.5 * (log(det(lhs)) - dot(rhs, mean)) + log_prior(state.prior, marker, label)
-        conditional.candidates[:, i] .= mean + cholesky(Hermitian(covariance)).L * conditional.noise
+        # In reversed trait order, factor the precision A = G⁻¹ + norm * D R⁻¹ D,
+        # where D = Diagonal(label). Only the lower triangle is used.
+        factor = conditional.factors[i]
+        t = conditional.transformed[i]
+        for j in 1:n
+            col = n + 1 - j
+            t[j] = label[col] * conditional.projected[col]
+            for k in j:n
+                row = n + 1 - k
+                factor[k, j] = state.marker_precision[row, col] +
+                    norm * label[row] * label[col] * state.residual_precision[row, col]
+            end
+        end
+        L = cholesky!(Hermitian(factor, :L)).L
+        ldiv!(L, t)
+        # t = L⁻¹ b gives b' A⁻¹ b = t't and log(det(A)) = 2 sum(log(diag(L))).
+        weight = 0.5 * dot(t, t) + log_prior(state.prior, marker, label)
+        for j in 1:n
+            weight -= log(L[j, j])
+        end
+        conditional.log_probs[i] = weight
     end
     max_log_prob = maximum(conditional.log_probs)
     isfinite(max_log_prob) || error("All packed multi-trait BayesC sampler II state probabilities are zero or invalid.")
@@ -98,10 +118,17 @@ function packed_mt_bayesc_draw!(state, marker, norm, conditional::NamedTuple)
     end
     conditional.probs ./= denominator
     selected = rand(Categorical(conditional.probs))
+    # Reversing both axes of L⁻ᵀ yields the lower Cholesky factor of A⁻¹ in
+    # original trait order. This keeps the dense sampler's seeded noise mapping.
+    draw = conditional.transformed[selected]
+    for j in 1:n
+        draw[j] += conditional.noise[n + 1 - j]
+    end
+    ldiv!(transpose(LowerTriangular(conditional.factors[selected])), draw)
     for trait in eachindex(state.beta)
         state.indicators[trait] = conditional.labels[selected][trait]
-        state.beta[trait] = conditional.candidates[trait, selected]
-        state.effects[trait] = conditional.labels[selected][trait] * conditional.candidates[trait, selected]
+        state.beta[trait] = draw[n + 1 - trait]
+        state.effects[trait] = state.indicators[trait] * state.beta[trait]
     end
     return nothing
 end
