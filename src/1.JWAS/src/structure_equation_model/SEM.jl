@@ -45,17 +45,14 @@
 #    0   0    0   0  yl1 yl2
 
 
-#1)The starting values for structural coefficient λij (i≂̸j) is zero,
-#2)the variable "ycorr" is used for "Λycorr" for coding convinience,
-#and starting values for ycorr (i.e., Λycorr) is the ycorr obtained above
-#3)no missing phenotypes in SEM
-#4)Λ is actually (I-Λ) in Wang et al. 2020 G3.
-function SEM_setup(wArray,causal_structure,mme)
-    ntraits = length(wArray)
-    nobs    = length(wArray[1])
-    Y  = get_sparse_Y_FRM(wArray,causal_structure) #here wArray is for phenotypes (before corrected)
-    Λ  = Matrix{Float64}(I,ntraits,ntraits) #structural coefficient λij (i≂̸j) is zero (starting values)
-    Λy = kron(Λ,sparse(1.0I,nobs,nobs))*mme.ySparse
+function SEM_setup(observed, causal_structure)
+    # Each trait occupies a contiguous block in the observed response.
+    # The causal predictors stay fixed when the sampler updates its residuals.
+    responses = reshape(observed, :, size(causal_structure, 1))
+    Y = get_sparse_Y_FRM(collect(eachcol(responses)), causal_structure)
+    # The structural coefficients start at zero, so Λy initially equals y.
+    # get_Λ updates this Float64 copy in place on every draw.
+    Λy = Float64.(observed)
     causal_structure_filename = "structure_coefficient_MCMC_samples.txt"
     causal_structure_outfile  = open(causal_structure_filename,"w")   #write MCMC samples for Λ to a txt file
     return Y,Λy,causal_structure_outfile

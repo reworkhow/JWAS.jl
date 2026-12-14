@@ -147,7 +147,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     causal_structure_outfile = nothing
     try
         if causal_structure != false
-            Y,Λy,causal_structure_outfile = SEM_setup(wArray,causal_structure,mme)
+            # wArray already has the starting location and marker effects removed.
+            Y,Λy,causal_structure_outfile = SEM_setup(mme.ySparse,causal_structure)
         end
         output_MCMC_samples_setup(mme,chain_length-burnin,output_samples_frequency,
                                   output_folder*"/MCMC_samples"; outfile)
