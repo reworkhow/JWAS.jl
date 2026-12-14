@@ -163,7 +163,9 @@ end
 * Methods
     * Single step analysis is allowed if `single_step_analysis` = `true` and `pedigree` is provided.
     * Miscellaneous Options
-        * Missing phenotypes are allowed in multi-trait analysis with `missing_phenotypes`=true, defaulting to `true`.
+        * Multi-trait marker models require `missing_phenotypes=true` (the default)
+          for partially observed records. Structural equation models require complete
+          records because they disable imputation.
         * Catogorical Traits are allowed if `categorical_trait`=true, defaulting to `false`. Phenotypes should be coded as 1,2,3...
         * Censored traits are allowed if the upper bounds are provided in `censored_trait` as an array, and lower bounds are provided as phenotypes.
         * If `constraint`=true, defaulting to `false`, constrain residual covariances between traits to be zeros.
@@ -367,7 +369,7 @@ function runMCMC(mme::MME,df;
     df=check_pedigree_genotypes_phenotypes(mme,df,pedigree)
     prediction_setup(mme)  #set prediction equation, defaulting to genetic values
     check_outputID(mme)    #check individual of interest for prediction
-    df_whole,train_index = make_dataframes(df,mme)
+    df_whole,train_index = make_dataframes(df,mme; is_sem=causal_structure !== false)
     schedule = resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequency,
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
     mme.MCMCinfo.chain_length = schedule.passes

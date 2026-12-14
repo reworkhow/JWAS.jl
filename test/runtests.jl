@@ -149,6 +149,7 @@ println()
 
         @testset "Multi-trait MCMC" begin
             include(joinpath(@__DIR__, "unit", "test_multitrait_mcmc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_missing_phenotypes_guard.jl"))
         end
 
         @testset "BayesB/BayesA/BayesL/GBLUP Methods" begin
