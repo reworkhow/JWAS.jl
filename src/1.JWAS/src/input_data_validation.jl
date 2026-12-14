@@ -379,7 +379,7 @@ end
 
 #return a dataframe of all observations;
 #missing values are used for some individuals of interest for which data is not available.
-function make_dataframes(df,mme)
+function make_dataframes(df,mme; is_sem=false)
     lhsVec = mme.lhsVec #reference, not copy
     #***************************************************************************
     #Whole Data (training + individuals of interest)
@@ -398,14 +398,21 @@ function make_dataframes(df,mme)
     #Training data
     #(non-missing observations, only these ar used in mixed model equations)
     #***************************************************************************
-    #remove individuals whose phenotypes are missing for all traits fitted in the model
-    missingdf  = ismissing.(Matrix(df_whole[!,lhsVec]))
-    allmissing = fill(true,length(lhsVec))
+    # Marker updates use every training row. SEM disables imputation and also
+    # uses the observed traits as predictors in its causal design.
+    require_complete = length(lhsVec) > 1 &&
+        (is_sem || (mme.M != 0 && !mme.MCMCinfo.missing_phenotypes))
+    missingdf = ismissing.(Matrix(df_whole[!,lhsVec]))
     train_index = Array{Int64,1}()
     for i in 1:size(missingdf,1)
-        if missingdf[i,:] != allmissing
-            push!(train_index,i)
+        missing_traits = view(missingdf, i, :)
+        all(missing_traits) && continue
+        if require_complete && any(missing_traits)
+            id = df_whole[i, 1]
+            is_sem && throw(ArgumentError("SEM requires complete phenotypes for every training record. ID $id has partially missing traits."))
+            throw(ArgumentError("ID $id has partially missing traits. Multi-trait marker models with missing_phenotypes=false require complete training records. Set missing_phenotypes=true to impute missing traits."))
         end
+        push!(train_index,i)
     end
     #***************************************************************************
     # Check missing levels in factors

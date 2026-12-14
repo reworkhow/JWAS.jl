@@ -2,6 +2,23 @@
 
 All notable changes to this project are documented in this file.
 
+## v3.3.3 — 2026-12-13
+
+- Reject partially observed training records in multi-trait marker models
+  when imputation is disabled. Keep `missing_phenotypes=true` (the default)
+  for these records. Structural equation models (SEM) require complete
+  training records (#194).
+- Use each observation's residual weight when imputing missing traits in
+  dense multi-trait analyses. Unit-weight draws are unchanged (#195).
+- Reject nonzero `update_priors_frequency` before fitting. Leave this option
+  at zero to sample variance components under the specified priors (#197).
+- Build SEM causal predictors from the observed parent traits so custom
+  location and marker starting values cannot change the fixed design (#202).
+
+Rerun analyses that used partial training records with imputation disabled,
+imputed missing traits with non-unit weights, or used nonzero starting
+effects for parent traits in an SEM.
+
 ## v3.3.2 — 2026-12-13
 
 - Speed up ordinary packed CPU sweeps for all supported single-trait methods

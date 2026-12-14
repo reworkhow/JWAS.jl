@@ -102,8 +102,13 @@ with multiple genotype terms produce separate files for each term.
 | --- | --- |
 | `causal_structure` is provided in single-trait analysis | error: SEM is multi-trait only |
 | `causal_structure` is not lower triangular | error: causal structure must be lower triangular |
-| SEM enabled | `missing_phenotypes` is forced to `false` |
+| SEM enabled | JWAS disables imputation and requires complete training records for all modeled traits. |
 | SEM enabled | residual covariance constraint is enforced (`mme.R.constraint = true`) |
+
+The causal predictors are the observed values of the parent traits.
+Starting values for intercepts, other location parameters and marker
+effects change the initial residuals. They leave the causal predictors
+unchanged throughout sampling.
 
 ### `causal_structure` Semantics
 

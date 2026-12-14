@@ -149,6 +149,8 @@ println()
 
         @testset "Multi-trait MCMC" begin
             include(joinpath(@__DIR__, "unit", "test_multitrait_mcmc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_missing_phenotypes_guard.jl"))
+            include(joinpath(@__DIR__, "unit", "test_weighted_missing_residuals.jl"))
         end
 
         @testset "BayesB/BayesA/BayesL/GBLUP Methods" begin
@@ -178,6 +180,7 @@ println()
         @testset "SEM regression (issue #162)" begin
             include(joinpath(@__DIR__, "unit", "test_sem_issue162.jl"))
         end
+        include(joinpath(@__DIR__, "unit", "test_sem_issue202.jl"))
         include(joinpath(@__DIR__, "unit", "test_sem_issue203.jl"))
 
         @testset "SEM Comprehensive Tests" begin

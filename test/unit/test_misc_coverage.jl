@@ -10,6 +10,41 @@ phenofile = Datasets.dataset("phenotypes.txt", dataset_name="demo_7animals")
 genofile = Datasets.dataset("genotypes.txt", dataset_name="demo_7animals")
 phenotypes = CSV.read(phenofile, DataFrame, delim=',', missingstring=["NA"])
 
+@testset "Reject in-chain prior updates before fitting (#197)" begin
+    mktempdir() do dir
+        calls = [0 1; 1 2; 2 0; 2 1; 1 0; 0 2]
+        for two in (false, true)
+            R = two ? [1.0 0.2; 0.2 1.0] : 1.0
+            global prior_guard_geno = get_genotypes(calls, R; method="BayesC", copy_genotypes=true,
+                G_is_marker_variance=true, quality_control=false, estimatePi=false)
+            df = DataFrame(ID=prior_guard_geno.obsID, y=[-1.,1.,2.,-1.,0.,2.],
+                           z=[1.,0.,2.,-2.,0.,1.])
+            formula = "y = intercept + prior_guard_geno" * (two ? "; z = intercept + prior_guard_geno" : "")
+            model = build_model(formula, R)
+            try
+                old_info = model.MCMCinfo
+                path = tempname(dir)
+                for frequency in (-1, 1, 2, 100)
+                    @test_throws r"update_priors_frequency=0" runMCMC(model, df;
+                        chain_length=6, update_priors_frequency=frequency, output_folder=path)
+                end
+                @test !ispath(path)
+                @test model.MCMCinfo === old_info
+                # A rejected call leaves the same model usable with the supported setting.
+                out = runMCMC(model, df; chain_length=6, burnin=1, seed=41,
+                    update_priors_frequency=0, output_folder=path, output_samples_frequency=1,
+                    outputEBV=false, output_marker_effect_samples=false, output_heritability=false,
+                    printout_model_info=false)
+                @test only(out["MCMC metadata"].retained_draws) == 5
+            finally
+                close(model)
+                close(prior_guard_geno)
+                global prior_guard_geno = nothing
+            end
+        end
+    end
+end
+
 @testset "Datasets module" begin
     @testset "Valid dataset access" begin
         f = Datasets.dataset("phenotypes.txt", dataset_name="demo_7animals")

@@ -8,7 +8,6 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     output_samples_frequency = mme.MCMCinfo.output_samples_frequency
     output_folder            = mme.MCMCinfo.output_folder
     invweights               = mme.invweights
-    update_priors_frequency  = mme.MCMCinfo.update_priors_frequency
     has_categorical_trait    = "categorical"         ∈ mme.traits_type
     has_binary_trait         = "categorical(binary)" ∈ mme.traits_type
     has_censored_trait       = "censored"            ∈ mme.traits_type
@@ -148,7 +147,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     causal_structure_outfile = nothing
     try
         if causal_structure != false
-            Y,Λy,causal_structure_outfile = SEM_setup(wArray,causal_structure,mme)
+            # wArray already has the starting location and marker effects removed.
+            Y,Λy,causal_structure_outfile = SEM_setup(mme.ySparse,causal_structure)
         end
         output_MCMC_samples_setup(mme,chain_length-burnin,output_samples_frequency,
                                   output_folder*"/MCMC_samples"; outfile)
@@ -364,25 +364,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
             sample4λ,sample4λ_vec = get_Λ(Y,mme.R.val,ycorr,Λy,mme.ySparse,causal_structure) #no missing phenotypes
         end
         ########################################################################
-        # 5. Update priors using posteriors (empirical) LATER
-        ########################################################################
-        if update_priors_frequency !=0 && iter%update_priors_frequency==0
-            if mme.M!=0 && methods != "BayesB"
-                if is_multi_trait
-                    mme.M[1].scale = mme.M[1].meanVara*(mme.M[1].G.df-mme.M[1].ntraits-1)
-                else
-                    mme.M[1].scale   = mme.M[1].meanVara*(mme.M[1].G.df-2)/mme.M[1].G.df
-                end
-            end
-            if mme.pedTrmVec != 0
-                polygenic_pos = findfirst(i -> i.randomType=="A", mme.rndTrmVec)
-                mme.scalePed  = mme.G0Mean*(mme.rndTrmVec[polygenic_pos].Gi.df - size(mme.pedTrmVec,1) - 1)
-            end
-            mme.R.scale  =  mme.meanVare*(mme.R.df-2)/mme.R.df
-            println("\n Update priors from posteriors.")
-        end
-        ########################################################################
-        # 3.1 Save MCMC samples
+        # 5. Save MCMC samples
         ########################################################################
         output_marker_trace!(mme, outfile, iter)
         if iter>burnin && (iter-burnin)%output_samples_frequency == 0

@@ -157,12 +157,15 @@ end
       Set marker starts separately with `get_genotypes(starting_value=...)`, in retained
       marker order for trait 1, then trait 2, and so on. Starts default to zero and
       must be finite at the precision used by the sampler.
-    * Miscellaneous Options
-        * Priors are updated every `update_priors_frequency` iterations, defaulting to `0`.
+    * Leave `update_priors_frequency=0`. Updating the prior from the same
+      chain's posterior summaries is unsupported. Sampling variance
+      components under their specified priors is unaffected.
 * Methods
     * Single step analysis is allowed if `single_step_analysis` = `true` and `pedigree` is provided.
     * Miscellaneous Options
-        * Missing phenotypes are allowed in multi-trait analysis with `missing_phenotypes`=true, defaulting to `true`.
+        * Multi-trait marker models require `missing_phenotypes=true` (the default)
+          for partially observed records. Structural equation models require complete
+          records because they disable imputation.
         * Catogorical Traits are allowed if `categorical_trait`=true, defaulting to `false`. Phenotypes should be coded as 1,2,3...
         * Censored traits are allowed if the upper bounds are provided in `censored_trait` as an array, and lower bounds are provided as phenotypes.
         * If `constraint`=true, defaulting to `false`, constrain residual covariances between traits to be zeros.
@@ -247,6 +250,8 @@ function runMCMC(mme::MME,df;
                 categorical_trait               = false,  #this has been moved to build_model()
                 censored_trait                  = false)  #this has been moved to build_model()
 
+    iszero(update_priors_frequency) ||
+        throw(ArgumentError("Updating priors from the same MCMC chain is unsupported. Use update_priors_frequency=0."))
     packed_compute in (:cpu, :metal) ||
         throw(ArgumentError("packed_compute must be :cpu or :metal."))
     packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
@@ -364,7 +369,7 @@ function runMCMC(mme::MME,df;
     df=check_pedigree_genotypes_phenotypes(mme,df,pedigree)
     prediction_setup(mme)  #set prediction equation, defaulting to genetic values
     check_outputID(mme)    #check individual of interest for prediction
-    df_whole,train_index = make_dataframes(df,mme)
+    df_whole,train_index = make_dataframes(df,mme; is_sem=causal_structure !== false)
     schedule = resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequency,
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
     mme.MCMCinfo.chain_length = schedule.passes
@@ -627,7 +632,6 @@ function runMCMC(mme::MME,df;
                                   burnin                   = burnin,
                                   outFreq                  = printout_frequency,
                                   output_samples_frequency = output_samples_frequency,
-                                  update_priors_frequency  = update_priors_frequency,
                                   output_folder            = mme.MCMCinfo.output_folder,
                                   nIter                    = schedule.passes)
     end

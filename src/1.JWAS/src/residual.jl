@@ -51,7 +51,6 @@ end
 function sampleMissingResiduals(mme,resVec)
     msngPtrn = mme.missingPattern
     nobs,ntraits = size(msngPtrn)
-    yIndex = collect(0:(ntraits-1))*nobs
     allTrue = fill(true,ntraits)
     mydata = reshape(resVec,nobs,ntraits)
     for (notmissing, _ ) in mme.resVar.RiDict
@@ -61,12 +60,22 @@ function sampleMissingResiduals(mme,resVec)
             for i in 2:size(msngPtrn,2)
                 mybool = mybool .& (msngPtrn[:,i].==notmissing[i])
             end
-            #create cov and var matrices for BLP imputation
+            rows = findall(mybool)
+            absent = .!notmissing
+            # Row precision cancels in the conditional mean. The conditional
+            # covariance is the Schur complement divided by that precision.
             Ri  = inv(Symmetric(mme.R.val[notmissing,notmissing]))
-            Rc  = mme.R.val[.!notmissing,notmissing]
-            L   = (cholesky(Symmetric(mme.R.val[.!notmissing,.!notmissing] - Rc*Ri*Rc')).U)#scalar cholesky
-            #imputation
-            mydata[mybool,.!notmissing]= mydata[mybool,notmissing]*Ri*Rc' + randn(sum(mybool),sum(.!notmissing))*L
+            Rc  = mme.R.val[absent,notmissing]
+            U   = cholesky(Symmetric(mme.R.val[absent,absent] - Rc*Ri*Rc')).U
+            conditional_mean = mydata[rows,notmissing]*Ri*Rc'
+            noise = randn(length(rows), count(absent))*U
+            if !isempty(mme.invweights)
+                precision = view(mme.invweights, rows)
+                if !is_unit_weights(precision)
+                    noise ./= sqrt.(precision)
+                end
+            end
+            mydata[rows,absent] = conditional_mean + noise
         end
     end
     return reshape(mydata,nobs*ntraits)

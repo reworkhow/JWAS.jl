@@ -7,7 +7,6 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
                      burnin                     = 0,
                      outFreq                    = 1000,
                      output_samples_frequency   = 0,
-                     update_priors_frequency    = 0,
                      nIter                      = 0,
                      output_folder              = false)
     ############################################################################
