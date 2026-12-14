@@ -1,5 +1,31 @@
 using Test, JWAS, CSV, DataFrames
 
+@testset "Two-trait starting values from the workflow manual" begin
+    manual = joinpath(@__DIR__, "..", "..", "docs", "src", "manual", "workflow.md")
+    section = split(read(manual, String), "### Starting values for two traits"; limit=2)[2]
+    example = match(r"```julia\nusing JWAS, DataFrames\n(.*?)\n```"s, section).captures[1]
+    mktempdir() do dir
+        cd(dir) do
+            # Only the genotype term needs to be visible in Main for build_model.
+            try
+                panel, model, output = Base.include_string(Main, """
+                    let
+                        global example_snps
+                        $example
+                        (example_snps, fit, results)
+                    end
+                    """, manual)
+                @test panel.markerID == ["snp9", "snp2", "snp7", "snp3"]
+                @test panel.α == [0.01, 0.02, 0.03, 0.04, -0.05, -0.06, -0.07, -0.08]
+                @test first.(split.(JWAS.getNames(model), ':')) == ["y", "z"]
+                @test nrow(output["marker effects example_snps"]) == 8
+            finally
+                global example_snps = nothing
+            end
+        end
+    end
+end
+
 @testset "Starting values at sampler precision" begin
     mktempdir() do dir
         data = DataFrame(ID=string.(1:6), y=[0.3, 0.8, 1.5, 0.2, 0.6, 1.4],
