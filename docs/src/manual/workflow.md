@@ -295,12 +295,7 @@ may still require a separate matrix. Packed models open independent readers on
 the same data file. You can call `close(m1)`, `close(m2)` and `close(geno)` as
 each is no longer needed. Closing a packed model leaves the other readers open.
 
-For custom marker starts, use `get_genotypes(starting_value=...)` and supply
-all retained markers for the first trait, then all for the second, and so on.
-Set non-marker starts separately with `runMCMC(starting_value=...)` in the
-order given by `JWAS.getNames(model)` after the equations are initialized.
-JWAS checks that the values are finite after conversion to sampler precision.
-A nonzero marker start requires an initial state that allows that effect.
+For custom starts, see [Starting values for two traits](@ref).
 
 ---
 The model equation for a 3-trait analysis is defined on the first 3 lines.
@@ -371,6 +366,42 @@ out=runMCMC(model,phenotypes)
 ---
 On line 1, MCMC samples from `runMCMC` for `x2` is saved to a file, where each row represents one sample from the MCMC.
 On line 2, a multi-trait BayesC analysis is performed with `model` and `phenotypes` as had been defined in step 1-6.
+
+### Starting values for two traits
+
+Pass marker effects to `get_genotypes` and other location parameters to
+`runMCMC`. In this example, quality control removes `fixed` because every
+individual has the same genotype there. Four SNPs remain. Each column of
+`marker_starts` gives one trait's effects in retained marker order.
+`vec(marker_starts)` puts all four effects for `y` first, then all four for
+`z`. The model has two other parameters, one intercept per trait.
+
+```julia
+using JWAS, DataFrames
+
+calls = DataFrame(ID=string.(1:6), snp9=[0, 1, 2, 0, 1, 2], fixed=zeros(6),
+                  snp2=[1, 0, 2, 2, 1, 0], snp7=[0, 2, 1, 2, 1, 0],
+                  snp3=[2, 0, 1, 0, 1, 2])
+traits = DataFrame(ID=calls.ID, y=[0.3, 0.8, 1.5, 0.2, 0.6, 1.4],
+                   z=[0.2, 0.1, 0.5, 0.4, 1.0, 0.6])
+
+marker_starts = [0.01  -0.05   # snp9
+                 0.02  -0.06   # snp2
+                 0.03  -0.07   # snp7
+                 0.04  -0.08]  # snp3
+example_snps = get_genotypes(calls; method="BayesC", quality_control=true,
+                             starting_value=vec(marker_starts))
+@assert example_snps.markerID == ["snp9", "snp2", "snp7", "snp3"]
+fit = build_model("y = intercept + example_snps; z = intercept + example_snps")
+results = runMCMC(fit, traits; starting_value=[0.8, 0.5],  # y and z intercepts
+                  chain_length=8, seed=52, output_folder="starting_values")
+```
+
+The short chain demonstrates initialization only. With additional non-marker
+effects, supply a start for each location parameter in the order given by
+`JWAS.getNames(fit)` after the equations are initialized. All starts must
+remain finite at sampler precision. A nonzero marker start requires an
+initial inclusion pattern with positive probability that allows that effect.
 
 ### Posterior draws and marker traces
 

@@ -33,6 +33,7 @@ include("MCMC/MCMC_BayesianAlphabet.jl")
 #Genomic Markers
 include("markers/tools4genotypes.jl")
 include("markers/streaming_genotypes.jl")
+include("markers/packed_cpu_decoder.jl")
 include("markers/readgenotypes.jl")
 include("markers/BayesianAlphabet/BayesABC.jl")
 include("markers/packed_gram_cache.jl")
@@ -185,7 +186,7 @@ end
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, and for unconstrained multi-trait packed BayesC. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. Use `fast_blocks` for sequential repeated within-block updates with either backend.
+  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, and for unconstrained multi-trait packed BayesC. Ordinary CPU sweeps read up to 32 SNPs together, then update each SNP once in file order. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. Use `fast_blocks` for sequential repeated within-block updates with either backend.
   * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
@@ -507,6 +508,7 @@ function runMCMC(mme::MME,df;
             bytes_per_value = Mi.storage_mode == :stream ? sizeof(Float32) : sizeof(eltype(Mi.genotypes))
             est = estimate_marker_memory(Mi.nObs,Mi.nMarkers;
                                          element_bytes=bytes_per_value,
+                                         ntraits=RRM == false ? Mi.ntraits : size(RRM, 2),
                                          has_nonunit_weights=has_nonunit_weights,
                                          block_starts=mme.MCMCinfo.fast_blocks,
                                          storage_mode=Mi.storage_mode)
@@ -534,10 +536,13 @@ function runMCMC(mme::MME,df;
                     "xpRinvx=$(format_bytes_human(est.bytes_xpRinvx))"
             end
 
+            context_str *= ", marker_moments=$(format_bytes_human(est.bytes_marker_moments))"
             copies_dense_blocks && (context_str *= ", XArray=$(format_bytes_human(copied_block_bytes))")
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
-            packed_extra = if packed_fast_blocks || metal_extension !== nothing
-                bytes = if metal_extension === nothing
+            packed_extra = if Mi.storage_mode === :stream
+                bytes = if metal_extension === nothing && !packed_fast_blocks
+                    cpu_ordinary_workspace_bytes(Mi.stream_backend)
+                elseif metal_extension === nothing
                     starts = mme.MCMCinfo.fast_blocks
                     workspace_bytes = cpu_fast_block_workspace_bytes(Mi.stream_backend, starts)
                     if packed_multitrait
@@ -562,8 +567,9 @@ function runMCMC(mme::MME,df;
                 Int128(0)
             end
             if packed_multitrait
+                # α, β, δ and meanDelta. Marker moments are included in est above.
                 trait_bytes = Int128(mme.nModels) *
-                              (6 * sizeof(Float32) * Int128(Mi.nMarkers) + sizeof(Float64) * Int128(Mi.nObs))
+                              (4 * sizeof(Float32) * Int128(Mi.nMarkers) + sizeof(Float64) * Int128(Mi.nObs))
                 context_str *= ", trait_state=$(format_bytes_human(trait_bytes))"
                 packed_extra += trait_bytes
                 if has_marker_annotations(Mi)
@@ -586,7 +592,9 @@ function runMCMC(mme::MME,df;
     describe(mme)
     if RRM == false
         packed_workspace = nothing
-        if packed_fast_blocks || metal_extension !== nothing
+        if has_packed_genotypes && !packed_fast_blocks && metal_extension === nothing
+            packed_workspace = CPUPackedOrdinaryWorkspace(only(mme.M).stream_backend)
+        elseif packed_fast_blocks || metal_extension !== nothing
             compute_label = metal_extension === nothing ? "CPU" : "Metal"
             println("Preparing packed $compute_label workspace.")
             flush(stdout)
@@ -609,8 +617,8 @@ function runMCMC(mme::MME,df;
         try
             mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
         finally
-            if packed_workspace isa CPUPackedFastBlockWorkspace
-                release_cpu_fast_block_buffers!(packed_workspace)
+            if packed_workspace isa Union{CPUPackedOrdinaryWorkspace,CPUPackedFastBlockWorkspace}
+                release_cpu_buffers!(packed_workspace)
             end
         end
     else
@@ -645,23 +653,24 @@ function runMCMC(mme::MME,df;
             end
         end
     end
+    # Structural coefficients are shared, but each genotype term has its own marker traces.
+    if causal_structure != false && mme.M != 0
+        for Mi in mme.M
+            generate_indirect_marker_effect_sample(mme.lhsVec, output_folder, causal_structure,
+                "structure_coefficient_MCMC_samples.txt"; genotype_name=Mi.name)
+            generate_overall_marker_effect_sample(mme.lhsVec, output_folder, causal_structure;
+                genotype_name=Mi.name)
+            for effect in ("direct", "indirect", "overall")
+                generate_marker_effect(mme.lhsVec, output_folder, causal_structure, effect;
+                    genotype_name=Mi.name, marker_summary=mme.output["marker effects " * Mi.name])
+            end
+        end
+    end
+
     printstyled("\n\nThe version of Julia and Platform in use:\n\n",bold=true)
     versioninfo()
     printstyled("\n\nThe analysis has finished. Results are saved in the returned ",bold=true)
     printstyled("variable and output files.\n\n\n",bold=true)
-
-    # make MCMC samples for indirect marker effect
-    if causal_structure != false
-
-        #generate the MCMC sample file for indirect and direct effect file.
-        generate_indirect_marker_effect_sample(mme.lhsVec,output_folder,causal_structure,"structure_coefficient_MCMC_samples.txt")
-        generate_overall_marker_effect_sample(mme.lhsVec,output_folder,causal_structure)
-
-        # generate marker effet file for direct, indirect, and overall effect
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"direct")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"indirect")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"overall")
-    end
 
     return mme.output
 

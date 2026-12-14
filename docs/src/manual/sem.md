@@ -61,7 +61,8 @@ out = runMCMC(model,phenotypes; causal_structure=my_structure)
 
 ### Expected SEM Outputs
 
-After `runMCMC` finishes with `causal_structure`, JWAS writes SEM-specific files:
+The example uses a genotype term named `genotypes`. JWAS writes the following
+files for that model.
 
 - `structure_coefficient_MCMC_samples.txt`
 - `MCMC_samples_indirect_marker_effects_genotypes_<trait>.txt`
@@ -71,6 +72,11 @@ After `runMCMC` finishes with `causal_structure`, JWAS writes SEM-specific files
 - `overall_marker_effects_genotypes.txt`
 
 `<trait>` corresponds to each phenotype in your multi-trait model (for example, `y1`, `y2`, `y3`).
+
+If the equations use `geno`, the summary files are `direct_marker_effects_geno.txt`,
+`indirect_marker_effects_geno.txt` and `overall_marker_effects_geno.txt`. The
+returned direct marker estimates are in `out["marker effects geno"]`. Models
+with multiple genotype terms produce separate files for each term.
 
 ### Quick Sanity Checks
 
@@ -115,14 +121,18 @@ my_structure = [0.0 0.0 0.0
 
 ### Output Files (When SEM is Enabled)
 
+Replace `<term>` with the genotype term in the model equations. The structural
+coefficient file is shared across all genotype terms in a fit.
+
 | File | Meaning | When generated |
 | --- | --- | --- |
 | `structure_coefficient_MCMC_samples.txt` | sampled structural coefficient matrix entries per saved iteration | during MCMC sampling |
-| `MCMC_samples_indirect_marker_effects_genotypes_<trait>.txt` | sampled indirect marker effects for trait | post-MCMC processing |
-| `MCMC_samples_overall_marker_effects_genotypes_<trait>.txt` | sampled direct + indirect marker effects for trait | post-MCMC processing |
-| `direct_marker_effects_genotypes.txt` | posterior summary for direct marker effects | post-MCMC processing |
-| `indirect_marker_effects_genotypes.txt` | posterior summary for indirect marker effects | post-MCMC processing |
-| `overall_marker_effects_genotypes.txt` | posterior summary for overall marker effects | post-MCMC processing |
+| `MCMC_samples_marker_effects_<term>_<trait>.txt` or `.jwas` | direct marker draws in text or binary format | during MCMC sampling |
+| `MCMC_samples_indirect_marker_effects_<term>_<trait>.txt` | sampled indirect marker effects for trait | post-MCMC processing |
+| `MCMC_samples_overall_marker_effects_<term>_<trait>.txt` | sampled direct + indirect marker effects for trait | post-MCMC processing |
+| `direct_marker_effects_<term>.txt` | posterior summary for direct marker effects | post-MCMC processing |
+| `indirect_marker_effects_<term>.txt` | posterior summary for indirect marker effects | post-MCMC processing |
+| `overall_marker_effects_<term>.txt` | posterior summary for overall marker effects | post-MCMC processing |
 
 ### Compatibility and Limitations
 
@@ -171,13 +181,13 @@ After MCMC completion (SEM enabled):
 2. `generate_overall_marker_effect_sample(...)` combines direct and indirect effects.
 3. `generate_marker_effect(..., effect_type)` writes posterior summaries for direct/indirect/overall effects.
 
-These steps currently rely on consistent genotype-term naming in output marker-effect sample files.
+JWAS repeats these steps for each genotype term using its own markers and direct effect draws.
 
 ### Current Assumptions and Caveats
 
 - The SEM path assumes no missing-phenotype imputation during SEM sampling.
 - Lower-triangular causal structure is required for identifiability/order.
-- File-based post-processing is name-sensitive and depends on generated marker-effect filenames.
+- SEM requires marker traces at the same sampling interval as the structural coefficients.
 
 ## Troubleshooting
 
@@ -203,11 +213,10 @@ Fix:
 
 ### Missing indirect/overall SEM output files
 
-Cause:
-- genotype term name in model equations does not match expected marker-effect file naming.
-
-Fix:
-- keep genotype term naming consistent (for example, `genotypes` in both model equation and output expectations).
+Look in the run's output folder using the name from the model equations.
+For example, for `geno` and trait `y2`, look for
+`MCMC_samples_indirect_marker_effects_geno_y2.txt`. This file stays in text
+format even with `marker_trace_format=:binary`.
 
 ### Historical regression (issue #162)
 

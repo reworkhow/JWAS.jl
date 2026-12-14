@@ -10,55 +10,7 @@ end
 
 function cpu_fast_block_workspace_bytes(backend, starts)
     width, gram_entries = fast_block_gram_shape(backend, starts)
-    packed_bytes = Int128(backend.stride_bytes) * width
-    tile_entries = Int128(backend.nObs) * width
-    return packed_bytes + sizeof(Float32) * (tile_entries + gram_entries + 2 * width)
-end
-
-@inline function cpu_fast_block_call(bits, center, imputed)
-    code = bits & 0x03
-    return ifelse(code == 0x03, imputed, Float32(code) - center)
-end
-
-function decode_cpu_fast_block_column!(w, first_marker, column)
-    backend = w.backend
-    packed, tile = w.packed, w.tile
-    mean = backend.marker_means[first_marker+column-1]
-    center = backend.centered ? mean : 0f0
-    imputed = backend.centered ? 0f0 : mean
-    packed_offset = (column - 1) * backend.stride_bytes
-    full_bytes, tail = divrem(backend.nObs, 4)
-    @inbounds @simd for byte in 1:full_bytes
-        bits = packed[packed_offset+byte]
-        row = 4 * (byte - 1) + 1
-        tile[row, column] = cpu_fast_block_call(bits, center, imputed)
-        tile[row+1, column] = cpu_fast_block_call(bits >> 2, center, imputed)
-        tile[row+2, column] = cpu_fast_block_call(bits >> 4, center, imputed)
-        tile[row+3, column] = cpu_fast_block_call(bits >> 6, center, imputed)
-    end
-    if tail != 0
-        @inbounds bits = packed[packed_offset+full_bytes+1]
-        @inbounds for i in 1:tail
-            tile[4*full_bytes+i, column] = cpu_fast_block_call(bits >> (2*(i-1)), center, imputed)
-        end
-    end
-    return nothing
-end
-
-function decode_cpu_fast_block!(w, first_marker, count)
-    backend = w.backend
-    read!(backend.io, view(w.packed, 1:(count*backend.stride_bytes)))
-    # Before Julia 1.10, launching tasks can advance the sampler's RNG.
-    if VERSION >= v"1.10" && Threads.nthreads() > 1 && count > 1
-        Threads.@threads for column in 1:count
-            decode_cpu_fast_block_column!(w, first_marker, column)
-        end
-    else
-        for column in 1:count
-            decode_cpu_fast_block_column!(w, first_marker, column)
-        end
-    end
-    return view(w.tile, :, 1:count)
+    return cpu_tile_bytes(backend, width) + sizeof(Float32) * (gram_entries + 2 * width)
 end
 
 function build_cpu_fast_block_grams!(grams, w)
@@ -68,7 +20,7 @@ function build_cpu_fast_block_grams!(grams, w)
     seekstart(backend.io)
     @showprogress desc="Building packed CPU fast-block Gram matrices ..." for (block, first_marker) in enumerate(w.block_starts)
         count = marker_block_width(backend, w.block_starts, block)
-        tile = decode_cpu_fast_block!(w, first_marker, count)
+        tile = decode_cpu_tile!(w, first_marker, count)
         gram = reshape(view(grams, (offset+1):(offset+count^2)), count, count)
         BLAS.syrk!('L', 'T', 1f0, tile, 0f0, gram)
         @inbounds for column in 1:count, row in 1:(column-1)
@@ -100,13 +52,13 @@ function make_cpu_fast_block_workspace(backend::Packed2BitBackend, starts, cache
             println("Packed CPU fast-block Gram cache $(cache_status) at $(cache_path).")
         end
     catch
-        release_cpu_fast_block_buffers!(w)
+        release_cpu_buffers!(w)
         rethrow()
     end
     return w
 end
 
-function release_cpu_fast_block_buffers!(w::CPUPackedFastBlockWorkspace)
+function release_cpu_buffers!(w::CPUPackedFastBlockWorkspace)
     # Completed decoder tasks can keep their workspace closure between fits.
     w.packed = UInt8[]
     w.tile = Matrix{Float32}(undef, 0, 0)
@@ -132,7 +84,7 @@ function cpu_fast_block_sweep!(w, ycorr, vare, var_effects, α, β, δ, xpRinvx,
 
     for (block, first_marker) in enumerate(w.block_starts)
         count = marker_block_width(backend, w.block_starts, block)
-        tile = decode_cpu_fast_block!(w, first_marker, count)
+        tile = decode_cpu_tile!(w, first_marker, count)
         projection = view(w.projection, 1:count)
         delta = view(w.delta, 1:count)
         mul!(projection, transpose(tile), ycorr)
@@ -164,15 +116,13 @@ function cpu_fast_block_sweep!(w, ycorr, vare, var_effects, α, β, δ, xpRinvx,
     return nothing
 end
 
-function packed_bayesr_sweep!(::Nothing, geno, ycorr, vare, iter, burnin)
-    return cpu_bayesr_marker_sweep!(geno.stream_backend, ycorr, geno.α[1], geno.δ[1],
+function packed_bayesr_sweep!(w::CPUPackedOrdinaryWorkspace, geno, ycorr, vare, iter, burnin)
+    return cpu_bayesr_marker_sweep!(w, ycorr, geno.α[1], geno.δ[1],
                                    geno.mpRinvm, bayesr_sweep_state(geno, vare))
 end
 
-function cpu_bayesr_marker_sweep!(backend::Packed2BitBackend, ycorr, α, δ, xpRinvx, state)
-    marker_buffer = Vector{eltype(ycorr)}(undef, backend.nObs)
-    for j in eachindex(α)
-        decode_marker!(marker_buffer, backend, j)
+function cpu_bayesr_marker_sweep!(w, ycorr, α, δ, xpRinvx, state)
+    foreach_cpu_marker!(w) do j, marker_buffer
         change = bayesr_draw_marker!(state, α, δ, j, dot(marker_buffer, ycorr), xpRinvx[j])
         if δ[j] != 1 || !iszero(change)
             BLAS.axpy!(change, marker_buffer, ycorr)
@@ -192,15 +142,13 @@ function cpu_bayesr_fast_block_sweep!(w, ycorr, α, δ, xpRinvx, state, iter, bu
     return cpu_ordered_fast_block_sweep!(w, ycorr, α, draw!, repeats)
 end
 
-function packed_gaussian_sweep!(::Nothing, geno, ycorr, vare)
-    return cpu_gaussian_marker_sweep!(geno.stream_backend, ycorr, geno.α[1], geno.mpRinvm,
+function packed_gaussian_sweep!(w::CPUPackedOrdinaryWorkspace, geno, ycorr, vare)
+    return cpu_gaussian_marker_sweep!(w, ycorr, geno.α[1], geno.mpRinvm,
                                       gaussian_sweep_state(geno, vare))
 end
 
-function cpu_gaussian_marker_sweep!(backend::Packed2BitBackend, ycorr, α, marker_norms, state)
-    marker_buffer = Vector{eltype(ycorr)}(undef, backend.nObs)
-    for j in eachindex(α)
-        decode_marker!(marker_buffer, backend, j)
+function cpu_gaussian_marker_sweep!(w, ycorr, α, marker_norms, state)
+    foreach_cpu_marker!(w) do j, marker_buffer
         change = gaussian_draw_marker!(state, α, j, dot(marker_buffer, ycorr), marker_norms[j])
         BLAS.axpy!(change, marker_buffer, ycorr)
     end
@@ -224,7 +172,7 @@ function cpu_ordered_fast_block_sweep!(w, ycorr, α, draw!::Draw, repeats::Repea
 
     for (block, first_marker) in enumerate(w.block_starts)
         count = marker_block_width(backend, w.block_starts, block)
-        tile = decode_cpu_fast_block!(w, first_marker, count)
+        tile = decode_cpu_tile!(w, first_marker, count)
         projection = view(w.projection, 1:count)
         delta = view(w.delta, 1:count)
         mul!(projection, transpose(tile), ycorr)

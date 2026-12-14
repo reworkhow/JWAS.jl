@@ -110,7 +110,7 @@ function output_result(mme,output_folder,
                        solMean,meanVare,G0Mean,
                        solMean2 = missing,meanVare2 = missing,G0Mean2 = missing)
   output = Dict()
-  location_parameters = reformat2dataframe([getNames(mme) solMean sqrt.(abs.(solMean2 .- solMean .^2))])
+  location_parameters = reformat2dataframe([getNames(mme) solMean sqrt.(solMean2)])
   output["location parameters"] = location_parameters
   if mme.MCMCinfo.RRM == false
       output["residual variance"]   = matrix2dataframe(string.(mme.lhsVec),meanVare,meanVare2)
@@ -131,13 +131,13 @@ function output_result(mme,output_folder,
          whichtrait  = fill(string(mme.lhsVec[traiti]),length(Mi.markerID))
          whichmarker = Mi.markerID
          whicheffect = Mi.meanAlpha[traiti]
-         whicheffectsd = sqrt.(abs.(Mi.meanAlpha2[traiti] .- Mi.meanAlpha[traiti] .^2))
+         whicheffectsd = sqrt.(Mi.meanAlpha2[traiti])
          whichdelta    = Mi.meanDelta[traiti]
           for traiti in 2:ntraits_geno
                 whichtrait     = vcat(whichtrait,fill(string(mme.lhsVec[traiti]),length(Mi.markerID)))
                 whichmarker    = vcat(whichmarker,Mi.markerID)
                 whicheffect    = vcat(whicheffect,Mi.meanAlpha[traiti])
-                whicheffectsd  = vcat(whicheffectsd,sqrt.(abs.(Mi.meanAlpha2[traiti] .- Mi.meanAlpha[traiti] .^2)))
+                whicheffectsd  = vcat(whicheffectsd,sqrt.(Mi.meanAlpha2[traiti]))
                 whichdelta     = vcat(whichdelta,Mi.meanDelta[traiti])
             end
 
@@ -170,8 +170,8 @@ function output_result(mme,output_folder,
           if Mi.annotations !== false
               ann = Mi.annotations
               annotation_names = ["Intercept"; ["Annotation_$i" for i in 1:(size(ann.design_matrix, 2)-1)]]
+              annotation_sd = sqrt.(ann.mean_coefficients2)
               if ann.nsteps == 1
-                  annotation_sd = sqrt.(abs.(ann.mean_coefficients2 .- ann.mean_coefficients .^ 2))
                   output["annotation coefficients "*Mi.name] = DataFrame(
                       Annotation=annotation_names,
                       Estimate=ann.mean_coefficients,
@@ -195,7 +195,6 @@ function output_result(mme,output_folder,
                   else
                       ["step_$i" for i in 1:ann.nsteps]
                   end
-                  annotation_sd = sqrt.(abs.(ann.mean_coefficients2 .- ann.mean_coefficients .^ 2))
                   output["annotation coefficients "*Mi.name] = DataFrame(
                       Annotation=repeat(annotation_names, inner=ann.nsteps),
                       Step=repeat(step_labels[1:ann.nsteps], outer=length(annotation_names)),
@@ -265,7 +264,7 @@ function matrix2dataframe(names,meanVare,meanVare2) #also works for scalar
     end
     meanVare  = (typeof(meanVare)  <: Union{Number,Missing,Vector}) ? meanVare  : vec(meanVare)
     meanVare2 = (typeof(meanVare2) <: Union{Number,Missing,Vector}) ? meanVare2 : vec(meanVare2)
-    stdVare   = sqrt.(abs.(meanVare2 .- meanVare .^2))
+    stdVare   = sqrt.(meanVare2)
     DataFrame([names meanVare stdVare],[:Covariance,:Estimate,:SD])
 end
 
@@ -274,10 +273,10 @@ function dict2dataframe(mean_pi,mean_pi2)
         names = "π"
     else
         names = collect(keys(mean_pi))
+        mean_pi = [mean_pi[k] for k in names]
+        mean_pi2 = [mean_pi2[k] for k in names]
     end
-    mean_pi  = (typeof(mean_pi) <: Union{Number,Missing}) ? mean_pi : collect(values(mean_pi))
-    mean_pi2 = (typeof(mean_pi2) <: Union{Number,Missing}) ? mean_pi2 : collect(values(mean_pi2))
-    stdpi    = sqrt.(abs.(mean_pi2 .- mean_pi .^2))
+    stdpi = sqrt.(mean_pi2)
     DataFrame([names mean_pi stdpi],[:π,:Estimate,:SD])
 end
 
@@ -591,57 +590,77 @@ function transubstrarr(vec)
     return res
 end
 
-#output mean and variance of posterior distribution of parameters of interest
-function output_posterior_mean_variance(mme,nsamples)
-    mme.solMean   += (mme.sol - mme.solMean)/nsamples
-    mme.solMean2  += (mme.sol .^2 - mme.solMean2)/nsamples
-    mme.meanVare  += (mme.R.val - mme.meanVare)/nsamples
-    mme.meanVare2 += (mme.R.val .^2 - mme.meanVare2)/nsamples
+# Only posterior summaries use Float64. Draws keep the sampler's precision.
+_posterior_zeros(x::Real) = 0.0
+_posterior_zeros(x::AbstractArray) = zeros(Float64, size(x))
+_posterior_zeros(x::AbstractDict) = Dict(k => 0.0 for k in keys(x))
+_posterior_moments(x) = (_posterior_zeros(x), _posterior_zeros(x))
 
+# Normalized Welford recurrence with w = 1 / retained_draws. Store the
+# population variance directly, so constant draws give zero without abs().
+@inline function _update_posterior_moments!(μ::Real, v::Real, draw::Real, w::Float64)
+    δ = Float64(draw) - μ
+    step = w * δ
+    return μ + step, (1 - w) * v + ((1 - w) * δ) * step
+end
+
+function _update_posterior_moments!(μ::AbstractArray, v::AbstractArray, draw::AbstractArray, w::Float64)
+    @inbounds @simd for i in eachindex(μ, v, draw)
+        μ[i], v[i] = _update_posterior_moments!(μ[i], v[i], draw[i], w)
+    end
+    return μ, v
+end
+
+function _update_posterior_moments!(μ::AbstractDict, v::AbstractDict, draw::AbstractDict, w::Float64)
+    for k in keys(draw)
+        μ[k], v[k] = _update_posterior_moments!(μ[k], v[k], draw[k], w)
+    end
+    return μ, v
+end
+
+# The same update covers traits and random regression coefficients.
+function output_posterior_mean_variance(mme, nsamples, polygenic_effects_variance=nothing)
+    w = inv(Float64(nsamples))
+    _update_posterior_moments!(mme.solMean, mme.solMean2, mme.sol, w)
+    mme.meanVare, mme.meanVare2 = _update_posterior_moments!(mme.meanVare, mme.meanVare2, mme.R.val, w)
     if mme.pedTrmVec != 0
-        polygenic_pos = findfirst(i -> i.randomType=="A", mme.rndTrmVec)
-        mme.G0Mean  += (inv(mme.rndTrmVec[polygenic_pos].Gi.val)  - mme.G0Mean )/nsamples
-        mme.G0Mean2 += (inv(mme.rndTrmVec[polygenic_pos].Gi.val) .^2  - mme.G0Mean2 )/nsamples
+        if polygenic_effects_variance === nothing
+            pos = findfirst(i -> i.randomType == "A", mme.rndTrmVec)
+            polygenic_effects_variance = inv(mme.rndTrmVec[pos].Gi.val)
+        end
+        mme.G0Mean, mme.G0Mean2 =
+            _update_posterior_moments!(mme.G0Mean, mme.G0Mean2, polygenic_effects_variance, w)
     end
     if mme.M != 0
         for Mi in mme.M
-            for trait in 1:Mi.ntraits
-                Mi.meanAlpha[trait] += (Mi.α[trait] - Mi.meanAlpha[trait])/nsamples
-                Mi.meanAlpha2[trait]+= (Mi.α[trait].^2 - Mi.meanAlpha2[trait])/nsamples
+            for trait in eachindex(Mi.α)
+                _update_posterior_moments!(Mi.meanAlpha[trait], Mi.meanAlpha2[trait], Mi.α[trait], w)
+                delta = Mi.δ[trait]
+                freq = Mi.meanDelta[trait]
                 if Mi.method == "BayesR"
-                    delta = Mi.δ[trait]
-                    Mi.meanDelta[trait] += (Float64.(delta .> 1) - Mi.meanDelta[trait]) / nsamples
-                    for classi in axes(Mi.meanDeltaClass[trait], 2)
-                        Mi.meanDeltaClass[trait][:, classi] +=
-                            (Float64.(delta .== classi) - Mi.meanDeltaClass[trait][:, classi]) / nsamples
+                    @. freq += (Float64(delta > 1) - freq) * w
+                    classes = Mi.meanDeltaClass[trait]
+                    for classi in axes(classes, 2)
+                        class_freq = view(classes, :, classi)
+                        @. class_freq += (Float64(delta == classi) - class_freq) * w
                     end
                 else
-                    Mi.meanDelta[trait] += (Mi.δ[trait] - Mi.meanDelta[trait])/nsamples
+                    @. freq += (delta - freq) * w
                 end
             end
             if Mi.estimatePi == true
-                if Mi.ntraits == 1 || mme.M[1].G.constraint==true #may need to change for multiple M
-                    Mi.mean_pi += (Mi.π-Mi.mean_pi)/nsamples
-                    Mi.mean_pi2 += (Mi.π .^2-Mi.mean_pi2)/nsamples
-                else
-                    for i in keys(Mi.π)
-                      Mi.mean_pi[i] += (Mi.π[i]-Mi.mean_pi[i])/nsamples
-                      Mi.mean_pi2[i] += (Mi.π[i].^2-Mi.mean_pi2[i])/nsamples
-                    end
-                end
+                Mi.mean_pi, Mi.mean_pi2 = _update_posterior_moments!(Mi.mean_pi, Mi.mean_pi2, Mi.π, w)
             end
             if Mi.method != "BayesB"
-                Mi.meanVara += (Mi.G.val - Mi.meanVara)/nsamples
-                Mi.meanVara2 += (Mi.G.val .^2 - Mi.meanVara2)/nsamples
+                Mi.meanVara, Mi.meanVara2 = _update_posterior_moments!(Mi.meanVara, Mi.meanVara2, Mi.G.val, w)
             end
             if Mi.G.estimate_scale == true
-                Mi.meanScaleVara += (Mi.G.scale - Mi.meanScaleVara)/nsamples
-                Mi.meanScaleVara2 += (Mi.G.scale .^2 - Mi.meanScaleVara2)/nsamples
+                Mi.meanScaleVara, Mi.meanScaleVara2 =
+                    _update_posterior_moments!(Mi.meanScaleVara, Mi.meanScaleVara2, Mi.G.scale, w)
             end
             if Mi.annotations !== false
                 ann = Mi.annotations
-                ann.mean_coefficients += (ann.coefficients - ann.mean_coefficients) / nsamples
-                ann.mean_coefficients2 += (ann.coefficients .^ 2 - ann.mean_coefficients2) / nsamples
+                _update_posterior_moments!(ann.mean_coefficients, ann.mean_coefficients2, ann.coefficients, w)
             end
         end
     end

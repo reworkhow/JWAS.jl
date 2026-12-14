@@ -118,16 +118,13 @@ function BayesABC!(xArray,xRinvArray,xpRinvx,
     end
 end
 
-function BayesABC_streaming!(genotypes,ycorr,vare,locus_effect_variances)
-    BayesABC_streaming!(genotypes.stream_backend,genotypes.mpRinvm,
+function packed_bayesc_sweep!(w::CPUPackedOrdinaryWorkspace, genotypes, ycorr, vare, locus_effect_variances)
+    BayesABC_streaming!(w,genotypes.mpRinvm,
                         ycorr,genotypes.α[1],genotypes.β[1],genotypes.δ[1],vare,
                         locus_effect_variances,genotypes.π)
 end
 
-# Optional compute extensions provide their own packed ABC workspaces.
-function packed_bayesc_sweep! end
-
-function BayesABC_streaming!(backend,xpRinvx,
+function BayesABC_streaming!(w,xpRinvx,
                              yCorr,
                              α,β,δ,
                              vare,varEffects,π)
@@ -138,10 +135,7 @@ function BayesABC_streaming!(backend,xpRinvx,
     invVarRes     = 1/vare
     invVarEffects = 1 ./ varEffects
     logVarEffects = log.(varEffects)
-    marker_buffer = Vector{eltype(yCorr)}(undef, backend.nObs)
-
-    for j in 1:nMarkers
-        decode_marker!(marker_buffer,backend,j)
+    foreach_cpu_marker!(w) do j, marker_buffer
         bayesabc_update_marker!(marker_buffer,yCorr,α,β,δ,j,
                                 dot(marker_buffer,yCorr),xpRinvx[j],
                                 invVarRes,invVarEffects[j],logVarEffects[j],varEffects[j],

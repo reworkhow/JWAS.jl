@@ -165,15 +165,97 @@ function _read_first_line(path::AbstractString)
     end
 end
 
-function _header_marker_ids(file::AbstractString, separator, header::Bool)
-    first_line = _read_first_line(file)
-    fields = collect(eachsplit(chomp(first_line), separator; keepempty=true))
-    if length(fields) < 2
-        error("Genotype file must contain an ID column and at least one marker column.")
+# Keep wide rows lazy, even when every genotype is quoted. Only fields with
+# escaped quotes need a copy. The packed ID files store one ID per line.
+struct _QuotedGenotypeFields{D}
+    line::String
+    separator::D
+end
+
+Base.IteratorSize(::Type{<:_QuotedGenotypeFields}) = Base.SizeUnknown()
+Base.eltype(::Type{<:_QuotedGenotypeFields}) = SubString{String}
+
+function _genotype_fields(line::String, separator; first_line=false)
+    if first_line && startswith(line, '\ufeff')
+        line = line[nextind(line, 1):end]
     end
-    nmarkers = length(fields) - 1
-    marker_ids = header ? map(x -> String(x), fields[2:end]) : string.(1:nmarkers)
-    return marker_ids, nmarkers
+    occursin('"', line) || return eachsplit(line, separator; keepempty=true)
+    separator isa AbstractString && isempty(separator) && error("Empty genotype delimiter.")
+    return _QuotedGenotypeFields(line, separator)
+end
+
+# CSV.jl allows padding outside quotes, unless the whitespace is the delimiter.
+@inline function _skip_csv_padding(line, pos, sep)
+    while pos <= ncodeunits(line) && line[pos] in (' ', '\t') && !startswith(SubString(line, pos), sep)
+        pos += 1
+    end
+    return pos
+end
+
+# Inline the optional iterator result so it need not allocate a tuple per SNP.
+@inline function Base.iterate(fields::_QuotedGenotypeFields, start=1)
+    line, sep = fields.line, fields.separator
+    stop = ncodeunits(line) + 1
+    start > stop && return nothing
+    opening = _skip_csv_padding(line, start, sep)
+    if opening == stop || line[opening] != '"'
+        delim = findnext(sep, line, start)
+        pos = isnothing(delim) ? stop : first(delim)
+        token = SubString(line, start, prevind(line, pos))
+        return token, isnothing(delim) ? stop + 1 : nextind(line, last(delim))
+    end
+
+    # A doubled quote is literal. A closing quote must end the field.
+    pos = opening + 1
+    escaped = false
+    while true
+        closing = findnext('"', line, pos)
+        isnothing(closing) && error("Unclosed quote in genotype CSV. Fields must fit on one line.")
+        pos = closing + 1
+        if pos < stop && line[pos] == '"'
+            escaped = true
+            pos += 1
+            continue
+        end
+        token = SubString(line, opening + 1, prevind(line, closing))
+        if escaped
+            token = SubString(replace(token, "\"\"" => "\""))
+        end
+        pos = _skip_csv_padding(line, pos, sep)
+        pos == stop && return token, stop + 1
+        startswith(SubString(line, pos), sep) || error("Expected a delimiter after a closing quote in genotype CSV.")
+        return token, pos + ncodeunits(sep)
+    end
+end
+
+function _check_genotype_id(id)
+    (occursin('\r', id) || occursin('\n', id)) && error("Genotype IDs cannot contain line breaks.")
+    return id
+end
+
+function _header_marker_ids(file::AbstractString, separator, header::Bool)
+    fields = _genotype_fields(_read_first_line(file), separator; first_line=true)
+    marker_ids = String[]
+    for (j, token) in enumerate(Iterators.drop(fields, 1))
+        push!(marker_ids, header ? String(_check_genotype_id(token)) : string(j))
+    end
+    isempty(marker_ids) && error("Genotype file must contain an ID column and at least one marker column.")
+    return marker_ids, length(marker_ids)
+end
+
+# Specialize the inner loop on the chosen field iterator once per row.
+function _visit_genotype_calls(f, fields, row, nmarkers)
+    first_field = iterate(fields)
+    first_field === nothing && error("Encountered an empty genotype row.")
+    id, state = first_field
+    j = 0
+    for token in Iterators.rest(fields, state)
+        j += 1
+        j <= nmarkers || error("Row $row has more marker columns than expected ($nmarkers).")
+        f(j, token)
+    end
+    j == nmarkers || error("Row $row has $j marker columns but expected $nmarkers.")
+    return id
 end
 
 function _df_available_bytes(path::AbstractString)
@@ -232,6 +314,20 @@ function _check_streaming_disk_guard!(output_dir::AbstractString,
     return nothing
 end
 
+# Match the Float32 calls emitted by decode_marker!, then square and sum in
+# Float64. Subtracting two raw moments loses most of the variance near a constant.
+@inline function _packed_marker_stats(n0, n1, n2, nobs, marker_id)
+    observed = n0 + n1 + n2
+    observed == 0 && error("Marker $marker_id has only missing values.")
+    μ = Float32((n1 + 2 * n2) / observed)
+    centered = n0 * abs2(Float64(μ)) +
+               n1 * abs2(Float64(1f0 - μ)) +
+               n2 * abs2(Float64(2f0 - μ))
+    # Missing calls decode to the mean before centering and zero afterwards.
+    raw = n1 + 4 * n2 + (nobs - observed) * abs2(Float64(μ))
+    return μ, Float32(centered), Float32(raw)
+end
+
 function _scan_streaming_stats!(file::AbstractString,
                                 separator,
                                 header::Bool,
@@ -247,10 +343,7 @@ function _scan_streaming_stats!(file::AbstractString,
     missing_value32 = Float32(missing_value)
     maf32 = Float32(maf)
 
-    nonmissing_counts = zeros(Int64, nmarkers)
-    missing_counts = zeros(Int64, nmarkers)
-    sums = zeros(Float32, nmarkers)
-    sumsq = zeros(Float32, nmarkers)
+    counts = zeros(Int64, 3, nmarkers)
     keep = trues(nmarkers)
     marker_means = zeros(Float32, nmarkers)
     allele_freq = zeros(Float32, nmarkers)
@@ -275,36 +368,17 @@ function _scan_streaming_stats!(file::AbstractString,
                 if packed_io !== nothing
                     fill!(packed_row, 0x00)
                 end
-                token_iter = eachsplit(chomp(line), separator; keepempty=true)
-                first_state = iterate(token_iter)
-                first_state === nothing && error("Encountered an empty genotype row.")
-                obs_token, state = first_state
-                println(obs_io, obs_token)
-
-                j = 0
-                while true
-                    next_state = iterate(token_iter, state)
-                    next_state === nothing && break
-                    token, state = next_state
-                    j += 1
-                    if j > nmarkers
-                        error("Row $rows_seen has more marker columns than expected ($nmarkers).")
-                    end
+                fields = _genotype_fields(line, separator; first_line=!header && rows_seen == 1)
+                obs_token = _visit_genotype_calls(fields, rows_seen, nmarkers) do j, token
                     value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
-                    if is_missing
-                        missing_counts[j] += 1
-                    else
-                        nonmissing_counts[j] += 1
-                        sums[j] += value
-                        sumsq[j] += value * value
+                    if !is_missing
+                        counts[1 + Int(value), j] += 1
                     end
                     if packed_io !== nothing
                         _pack_genotype!(packed_row, j, value, is_missing)
                     end
                 end
-                if j != nmarkers
-                    error("Row $rows_seen has $j marker columns but expected $nmarkers.")
-                end
+                println(obs_io, _check_genotype_id(obs_token))
                 if packed_io !== nothing
                     write(packed_io, packed_row)
                 end
@@ -321,17 +395,10 @@ function _scan_streaming_stats!(file::AbstractString,
     end
 
     @showprogress desc="preparing packed genotypes ..." for j in 1:nmarkers
-        nn = nonmissing_counts[j]
-        if nn == 0
-            marker_name = marker_ids[j]
-            error("Marker $(marker_name) has only missing values.")
-        end
-
-        μ = sums[j] / nn
+        μ, ss_centered, ss_raw = _packed_marker_stats(
+            counts[1, j], counts[2, j], counts[3, j], nobs, marker_ids[j])
         marker_means[j] = μ
         allele_freq[j] = μ / 2.0f0
-        ss_centered = sumsq[j] - μ * sums[j]
-        ss_raw = sumsq[j] + missing_counts[j] * (μ * μ)
         xp_all[j] = center ? ss_centered : ss_raw
 
         if quality_control
@@ -393,29 +460,13 @@ function _write_row_major_spool!(file::AbstractString,
                 next!(prog)
                 fill!(packed_row, 0x00)
 
-                token_iter = eachsplit(chomp(line), separator; keepempty=true)
-                first_state = iterate(token_iter)
-                first_state === nothing && error("Encountered an empty genotype row.")
-                _, state = first_state # skip ID token
-
-                j = 0
-                while true
-                    next_state = iterate(token_iter, state)
-                    next_state === nothing && break
-                    token, state = next_state
-                    j += 1
-                    if j > nmarkers_all
-                        error("Row $rows_seen has more marker columns than expected ($nmarkers_all).")
-                    end
-
+                fields = _genotype_fields(line, separator; first_line=!header && rows_seen == 1)
+                _visit_genotype_calls(fields, rows_seen, nmarkers_all) do j, token
                     pos = selected_map[j]
                     if pos > 0
                         value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
                         _pack_genotype!(packed_row, pos, value, is_missing)
                     end
-                end
-                if j != nmarkers_all
-                    error("Row $rows_seen has $j marker columns but expected $nmarkers_all.")
                 end
                 write(out_io, packed_row) == row_stride || error("Incomplete packed spool write.")
             end
@@ -759,7 +810,7 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
     etv[1] = String
     data = CSV.read(file, DataFrame, types=etv, delim=separator, header=false, skipto=(header ? 2 : 1))
 
-    obsID = map(string, data[!, 1])
+    obsID = map(id -> _check_genotype_id(string(id)), data[!, 1])
     X = map(Float32, Matrix(data[!, 2:end]))
     nObs, nMarkersAll = size(X)
     if nObs == 0 || nMarkersAll == 0
@@ -780,39 +831,29 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
     @showprogress desc="preparing packed genotypes (dense) ..." for j in 1:nMarkersAll
         col = view(X, :, j)
         miss = BitVector(undef, nObs)
-        n_nonmissing = 0
-        sum_nonmissing = 0.0f0
+        n0 = n1 = n2 = 0
 
         @inbounds for i in 1:nObs
             v = col[i]
             is_missing = (v == missing_value32)
             miss[i] = is_missing
-            if !is_missing
-                if !(v == 0.0f0 || v == 1.0f0 || v == 2.0f0)
-                    error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
-                end
-                n_nonmissing += 1
-                sum_nonmissing += v
+            is_missing && continue
+            if v == 0f0
+                n0 += 1
+            elseif v == 1f0
+                n1 += 1
+            elseif v == 2f0
+                n2 += 1
+            else
+                error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
             end
         end
 
-        if n_nonmissing == 0
-            error("Marker $(marker_ids_all[j]) has only missing values.")
-        end
-
-        μ = sum_nonmissing / n_nonmissing
+        μ, ss_centered, ss_raw = _packed_marker_stats(n0, n1, n2, nObs, marker_ids_all[j])
         marker_means[j] = μ
         allele_freq[j] = μ / 2.0f0
         missing_masks[j] = miss
 
-        ss_centered = 0.0f0
-        ss_raw = 0.0f0
-        @inbounds for i in 1:nObs
-            v = miss[i] ? μ : col[i]
-            d = v - μ
-            ss_centered += d * d
-            ss_raw += v * v
-        end
         xpRinvx_all[j] = center ? ss_centered : ss_raw
 
         if quality_control
@@ -978,6 +1019,8 @@ end
                                 disk_guard_ratio=0.9)
 
 Convert a dense text genotype file to a marker-major 2-bit packed backend.
+CSV fields may use double quotes. Double a literal quote inside a quoted ID.
+Each record must fit on one line, including the individual and marker IDs.
 The returned prefix and its `.meta` manifest identify the current generation.
 Keep the manifest and its sibling generation directory together. Repacking a
 prefix requires room for both generations until the new manifest is published.

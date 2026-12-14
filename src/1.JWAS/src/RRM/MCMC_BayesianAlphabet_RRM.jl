@@ -25,22 +25,20 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
             Mi.genotypes      = Z*Mi.genotypes
             Mi.obsID          = unique(df[!,1])
             Mi.nObs           = length(Mi.obsID)
-            Mi.meanVara       = zero(Mi.G.val) #variable to save variance for marker effect
-            Mi.meanVara2      = zero(Mi.G.val)
-            Mi.meanScaleVara  = zero(Mi.G.val) #variable to save Scale parameter for prior of marker effect variance
-            Mi.meanScaleVara2 = zero(Mi.G.val)
+            Mi.meanVara, Mi.meanVara2 = _posterior_moments(Mi.G.val)
+            Mi.meanScaleVara, Mi.meanScaleVara2 = _posterior_moments(Mi.G.scale)
         end
     end
 
     #size of Φ
     ntime, ncoeff      = size(Φ)
-    mme.solMean, mme.solMean2  = zero(mme.sol),zero(mme.sol)
+    mme.solMean, mme.solMean2 = _posterior_moments(mme.sol)
     #residual variance
-    mme.meanVare = mme.meanVare2 = 0.0
+    mme.meanVare, mme.meanVare2 = _posterior_moments(mme.R.val)
 
     #polygenic effects (A), e.g, Animal+ Maternal
     if mme.pedTrmVec != 0
-       mme.G0Mean,mme.G0Mean2  = zero(mme.Gi),zero(mme.Gi)
+       mme.G0Mean, mme.G0Mean2 = _posterior_moments(mme.Gi)
     end
 
     if mme.M != 0
@@ -53,8 +51,8 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
             Mi.δ          = [ones(typeof(Mi.α[1][1]),Mi.nMarkers) for coeffi = 1:ncoeff] #inclusion indicator for marker effects
             Mi.meanDelta  = [zero(Mi.β[coeffi]) for coeffi = 1:ncoeff]
             Mi.α          = [copy(Mi.α[1]) for coeffi = 1:ncoeff]
-            Mi.meanAlpha  = [zero(Mi.α[coeffi]) for coeffi = 1:ncoeff]
-            Mi.meanAlpha2 = [zero(Mi.α[coeffi]) for coeffi = 1:ncoeff] #marker effects
+            Mi.meanAlpha = _posterior_zeros.(Mi.α)
+            Mi.meanAlpha2 = _posterior_zeros.(Mi.α)
         end
     end
 
@@ -76,13 +74,9 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
     #Pi value
     if mme.M != 0
         for Mi in mme.M
-            Mi.π,Mi.mean_pi,Mi.mean_pi2 = copy(Mi.π),copy(Mi.π),copy(Mi.π)
-            if Mi.estimatePi == true
-                for key in keys(Mi.mean_pi)
-                  Mi.mean_pi[key]  =0.0
-                  Mi.mean_pi2[key] =0.0
-                end
-            end
+            Mi.π = copy(Mi.π)
+            Mi.mean_pi = Mi.estimatePi ? _posterior_zeros(Mi.π) : copy(Mi.π)
+            Mi.mean_pi2 = _posterior_zeros(Mi.π)
         end
     end
 
@@ -197,46 +191,13 @@ function MCMC_BayesianAlphabet_RRM(mme,df;
         output_marker_trace!(mme, outfile, iter)
         if iter>burnin && (iter-burnin)%output_samples_frequency == 0
             if mme.pedTrmVec!=0
-                # polygenic_pos = findfirst(i -> i.randomType=="A", mme.rndTrmVec)
                 polygenic_effects_variance = inv(mme.rndTrmVec[polygenic_pos].Gi.val) 
             else
                 polygenic_effects_variance=false 
             end
             output_MCMC_samples(mme,mme.R.val,polygenic_effects_variance,outfile)
             nsamples = (iter-burnin)/output_samples_frequency
-            mme.solMean   += (mme.sol - mme.solMean)/nsamples
-            mme.solMean2  += (mme.sol .^2 - mme.solMean2)/nsamples
-            mme.meanVare  += (mme.R.val- mme.meanVare)/nsamples
-            mme.meanVare2 += (mme.R.val.^2 - mme.meanVare2)/nsamples
-
-            if mme.pedTrmVec != 0
-                mme.G0Mean  += (inv(mme.Gi)  - mme.G0Mean )/nsamples
-                mme.G0Mean2 += (inv(mme.Gi) .^2 - mme.G0Mean2 )/nsamples
-            end
-            if mme.M != 0
-                for Mi in mme.M
-                    for i in 1:ncoeff
-                        Mi.meanAlpha[i] += (Mi.α[i] - Mi.meanAlpha[i])/nsamples
-                        Mi.meanAlpha2[i]+= (Mi.α[i].^2 - Mi.meanAlpha2[i])/nsamples
-                        Mi.meanDelta[i] += (Mi.δ[i] - Mi.meanDelta[i])/nsamples
-                    end
-                    if Mi.estimatePi == true
-                        for i in keys(Mi.π)
-                              Mi.mean_pi[i] += (Mi.π[i]-Mi.mean_pi[i])/nsamples
-                              Mi.mean_pi2[i] += (Mi.π[i].^2-Mi.mean_pi2[i])/nsamples
-                        end
-                    end
-                    if Mi.method != "BayesB"
-                        Mi.meanVara += (Mi.G.val - Mi.meanVara)/nsamples
-                        Mi.meanVara2 += (Mi.G.val.^2 - Mi.meanVara2)/nsamples
-                    end
-
-                    if Mi.G.estimate_scale == true
-                        Mi.meanScaleVara += (Mi.G.scale - Mi.meanScaleVara)/nsamples
-                        Mi.meanScaleVara2 += (Mi.G.scale .^2 - Mi.meanScaleVara2)/nsamples
-                    end
-                end
-            end
+            output_posterior_mean_variance(mme, nsamples, polygenic_effects_variance)
         end
         ########################################################################
         # 3.2 Printout

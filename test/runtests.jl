@@ -93,12 +93,15 @@ println()
 
         include(joinpath(@__DIR__, "unit", "test_packed_bayesc_metal.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_cpu_fast_blocks.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_cpu_ordinary.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_metal_fast_blocks.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_bayesian_alphabets.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_multitrait_bayesc.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_sampler_ii.jl"))
 
         @testset "Streaming Prepare (Low Memory)" begin
             include(joinpath(@__DIR__, "unit", "test_streaming_prepare_lowmem.jl"))
+            include(joinpath(@__DIR__, "unit", "test_genotype_csv_quoting.jl"))
         end
 
         @testset "Annotated BayesC" begin
@@ -119,6 +122,7 @@ println()
 
         @testset "Output and EBV" begin
             include(joinpath(@__DIR__, "unit", "test_output_ebv.jl"))
+            include(joinpath(@__DIR__, "unit", "test_posterior_moments.jl"))
         end
 
         @testset "Pedigree Algorithms" begin
@@ -174,6 +178,7 @@ println()
         @testset "SEM regression (issue #162)" begin
             include(joinpath(@__DIR__, "unit", "test_sem_issue162.jl"))
         end
+        include(joinpath(@__DIR__, "unit", "test_sem_issue203.jl"))
 
         @testset "SEM Comprehensive Tests" begin
             include(joinpath(@__DIR__, "unit", "test_sem_comprehensive.jl"))

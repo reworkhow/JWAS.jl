@@ -220,7 +220,7 @@ end
                 @test !ispath(unused)
             end
 
-            # Permit the ordinary one-marker decode but reject the extra block workspace.
+            # Permit the base streaming estimate but reject the extra block workspace.
             estimate = JWAS.estimate_marker_memory(n, p; element_bytes=sizeof(Float32),
                                                    storage_mode=:stream)
             ratio = (Float64(estimate.bytes_total) + 1) / Float64(Sys.total_memory())
