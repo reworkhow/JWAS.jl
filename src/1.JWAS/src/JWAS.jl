@@ -157,8 +157,9 @@ end
       Set marker starts separately with `get_genotypes(starting_value=...)`, in retained
       marker order for trait 1, then trait 2, and so on. Starts default to zero and
       must be finite at the precision used by the sampler.
-    * Miscellaneous Options
-        * Priors are updated every `update_priors_frequency` iterations, defaulting to `0`.
+    * Leave `update_priors_frequency=0`. Updating the prior from the same
+      chain's posterior summaries is unsupported. Sampling variance
+      components under their specified priors is unaffected.
 * Methods
     * Single step analysis is allowed if `single_step_analysis` = `true` and `pedigree` is provided.
     * Miscellaneous Options
@@ -247,6 +248,8 @@ function runMCMC(mme::MME,df;
                 categorical_trait               = false,  #this has been moved to build_model()
                 censored_trait                  = false)  #this has been moved to build_model()
 
+    iszero(update_priors_frequency) ||
+        throw(ArgumentError("Updating priors from the same MCMC chain is unsupported. Use update_priors_frequency=0."))
     packed_compute in (:cpu, :metal) ||
         throw(ArgumentError("packed_compute must be :cpu or :metal."))
     packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
@@ -627,7 +630,6 @@ function runMCMC(mme::MME,df;
                                   burnin                   = burnin,
                                   outFreq                  = printout_frequency,
                                   output_samples_frequency = output_samples_frequency,
-                                  update_priors_frequency  = update_priors_frequency,
                                   output_folder            = mme.MCMCinfo.output_folder,
                                   nIter                    = schedule.passes)
     end
