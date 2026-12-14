@@ -92,8 +92,7 @@ contains raw 0/1/2 calls and the analysis calls for centered genotypes.
 
 For 50,000 individuals and 1 million SNPs, the `.jgb2` payload is **12.5 GB**
 and the temporary spool is another **12.5 GB**. Allow space for both, the
-metadata sidecars, and the original CSV if it is on the same filesystem. JWAS
-decodes one SNP at a time for sampling.
+metadata sidecars, and the original CSV if it is on the same filesystem.
 
 ### How to use `conversion_mode`
 
@@ -170,6 +169,24 @@ out = runMCMC(model, phenotypes;
               memory_guard=:off)
 ```
 
+## Ordinary packed CPU sweeps
+
+With `storage=:stream`, `packed_compute=:cpu` and `fast_blocks=false`, JWAS
+reads up to 32 adjacent SNPs together and decodes them into a reusable
+Float32 matrix. The same decoder serves single-trait BayesA, BayesB, BayesC,
+BayesR, BayesL and RR-BLUP, and multi-trait BayesC. On Julia 1.10 and later
+with multiple Julia threads, independent columns can decode in parallel.
+
+The sampler visits each marker once in file order. It updates the residual
+before sampling the next marker. Multi-trait BayesC reuses the same
+column across traits. Ordinary CPU sweeps need no Gram cache. The
+`packed_block_size` option applies only to ordinary Metal sweeps.
+
+At 50,000 individuals, a full group uses 400,000 bytes for packed calls and
+6,400,000 bytes for decoded calls, independent of the total number of markers.
+The marker memory guard includes both buffers. Each sweep still processes
+the entire packed payload.
+
 ## Metal compute for packed genotypes
 
 With Metal.jl 1.13 installed on an Apple silicon Mac, load `Metal` to make the
@@ -201,8 +218,6 @@ Multi-trait BayesC shares the same packed file, decoded tile, and cross-products
 across traits. Metal computes the trait-specific residual projections and
 updates on the GPU. JWAS draws the joint marker effects on the CPU. Extra
 residual, projection, and effect buffers grow with the number of traits.
-For the ordinary CPU sweep, JWAS decodes one marker at a time and reuses
-it across traits.
 
 The marker memory guard includes the packed workspace, per-trait marker
 state and residual vectors, and the retained annotation model. It runs after

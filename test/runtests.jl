@@ -93,6 +93,7 @@ println()
 
         include(joinpath(@__DIR__, "unit", "test_packed_bayesc_metal.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_cpu_fast_blocks.jl"))
+        include(joinpath(@__DIR__, "unit", "test_packed_cpu_ordinary.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_metal_fast_blocks.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_bayesian_alphabets.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_multitrait_bayesc.jl"))

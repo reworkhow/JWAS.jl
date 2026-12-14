@@ -8,8 +8,8 @@ and [Handling Large Genotype Data](large_genotype_data_streaming.md).
 
 At very large scale (e.g., N=500,000 individuals × P=2,000,000 markers), a dense genotype matrix
 in memory requires terabytes of RAM (~4 TB for Float32). The streaming backend avoids ever materializing
-that matrix by keeping genotypes on disk in a compact format and decoding only what is needed,
-one marker at a time.
+that matrix by keeping genotypes on disk in a compact format and decoding a
+small group of adjacent markers at a time.
 
 ## 2. Input: Text Genotype File
 
@@ -81,29 +81,22 @@ Instead of loading a dense N×P matrix, this step:
 
 ## 5. Ordinary CPU sweeps
 
-For each ordinary sweep, JWAS updates markers one at a time.
+Each sweep starts at the beginning of the packed file. JWAS reads up to
+32 consecutive markers in one call and reuses two buffers across sweeps.
 
-**For each marker j:**
+1. **Decode the group.** Each marker becomes one Float32 column. Missing
+   calls receive the marker mean. If `center=true`, subtract the mean.
+   On Julia 1.10 or later, multiple Julia threads can decode columns in parallel.
+2. **Sample in marker order.** For each column `x`, compute `dot(x, yCorr)`
+   and use the stored `xpRinvx[j]` for the marker sum of squares. Draw the
+   marker effect and any inclusion indicator or BayesR class. Update
+   `yCorr` by adding `(old_α - new_α) * x` before the next marker.
+   In multi-trait BayesC, each trait has its own residual and shares the same
+   decoded column.
+3. **Reuse the buffers** for the next group. The final group may be shorter.
 
-1. **Decode** marker j into a temporary buffer:
-   - Seek to the marker's byte offset in the packed file.
-   - Read the packed bytes for that SNP.
-   - Decode 2-bit codes → 0, 1, 2, or mean-imputed value.
-   - Apply centering if the backend was built with `center=true`.
-   - Write into a length-N buffer.
-
-2. **Update** Gibbs:
-   - Use the same formulas as dense mode.
-   - Use `dot(buffer, yCorr)` for x′y.
-   - Use precomputed `xpRinvx[j]` for x′x.
-   - Sample the marker effect and any inclusion indicator or BayesR class used
-     by the model. BayesL and RR-BLUP keep all markers active.
-   - Update `yCorr` with `yCorr += (old_α - new_α) * buffer`.
-
-3. **Reuse** the buffer for the next marker.
-
-The genotype workspace is one length-N buffer. JWAS also stores the residual
-vector and per-marker model state.
+Every SNP receives one visit per sweep. Ordinary CPU sweeps require no
+within-block cross-products.
 
 ## 6. Initial yCorr
 
@@ -120,8 +113,8 @@ Code: `src/1.JWAS/src/MCMC/MCMC_BayesianAlphabet.jl`, lines 108–124 (inside `M
 
 ## 7. Supported Scope
 
-- Single-trait analysis only
-- Methods: BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP
+- Single-trait BayesA, BayesB, BayesC, BayesR, BayesL and RR-BLUP
+- Multi-trait BayesC with a joint marker covariance (`constraint=false`)
 - Ordinary sweeps on CPU or Metal
 - Sequential fast blocks on CPU or Metal, with optional saved Gram matrices. See [Fast blocks with a reusable Gram cache](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
 - Unit residual weights only
@@ -141,19 +134,25 @@ Text CSV → prepare_streaming_genotypes() → .jgb2 + metadata
                     ↓
         runMCMC()
                     ↓
-Per iteration:
-  Per marker j:
-    decode_marker!(buffer, backend, j) → buffer of length N
-    bayesabc_update_marker!(buffer, yCorr, α, β, δ, ...)
+Per ordinary CPU sweep:
+  Read and decode up to 32 SNPs together
+    For each SNP in order, sample effects and update residuals
+  Repeat until every SNP has been visited
 ```
 
 ## 9. Memory Comparison
 
+For an ordinary Float32 CPU sweep, let `W = min(32, P)`. The following
+table covers genotype storage and decoding in RAM. Model state, residuals,
+IDs, output and other allocations also contribute to peak memory.
+
 | Component        | Dense (N×P) | Streaming |
 |-----------------|-------------|-----------|
 | Genotype matrix  | N×P×4 bytes | 0         |
-| Per-marker buffer | 0        | N×4 bytes |
+| Packed group | 0 | W × ceil(N/4) bytes |
+| Decoded group | 0 | W × N × 4 bytes |
 | xpRinvx         | P×4 bytes  | P×4 bytes |
-| **Total**       | ~4×N×P     | ~O(N + P) |
+| **Scaling**       | O(N × P)     | O(N + P) |
 
-At large N and P, streaming keeps memory roughly constant in N×P, at the cost of decode and I/O per marker per iteration.
+With 50,000 individuals and one million markers, the two group buffers
+occupy 6.8 MB in total. An ordinary sweep makes 31,250 group reads.

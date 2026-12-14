@@ -224,10 +224,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                                 MTBayesABC_block!(Mi,wArray,mme.R.val,locus_effect_variances,invweights,mme.MCMCinfo.independent_blocks)
                             end
                         end
-                    elseif packed_workspace !== nothing
+                    elseif Mi.storage_mode === :stream
                         packed_bayesc_sweep!(packed_workspace,Mi,ycorr,mme.R.val,locus_effect_variances)
-                    elseif Mi.storage_mode == :stream
-                        BayesABC_streaming!(Mi,ycorr,mme.R.val,locus_effect_variances)
                     elseif fast_blocks == false
                         BayesABC!(Mi,ycorr,mme.R.val,locus_effect_variances)
                     else

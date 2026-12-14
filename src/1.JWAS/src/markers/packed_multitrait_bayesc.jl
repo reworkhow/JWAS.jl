@@ -154,14 +154,11 @@ function packed_mt_bayesc_block!(state, projection, changes, gram, first_marker:
     return nothing
 end
 
-function packed_mt_bayesc_sweep!(::Nothing, geno, residuals, vare)
-    backend = geno.stream_backend
+function packed_mt_bayesc_sweep!(w::CPUPackedOrdinaryWorkspace, geno, residuals, vare)
     rhs_type = eltype(first(residuals))
     state = packed_mt_bayesc_state(geno, vare, rhs_type)
-    decoded = Vector{rhs_type}(undef, backend.nObs)
     projection = Matrix{rhs_type}(undef, 1, geno.ntraits)
-    for marker in 1:backend.nMarkers
-        decode_marker!(decoded, backend, marker)
+    foreach_cpu_marker!(w) do marker, decoded
         for trait in 1:geno.ntraits
             projection[1, trait] = dot(decoded, residuals[trait])
         end
@@ -186,7 +183,7 @@ function packed_mt_bayesc_sweep!(workspace::CPUPackedFastBlockWorkspace, geno, r
     seekstart(backend.io)
     for (block, first_marker) in enumerate(workspace.block_starts)
         count = marker_block_width(backend, workspace.block_starts, block)
-        tile = decode_cpu_fast_block!(workspace, first_marker, count)
+        tile = decode_cpu_tile!(workspace, first_marker, count)
         projection = view(projections, 1:count, :)
         delta = view(changes, 1:count, :)
         gram = reshape(view(workspace.grams, (gram_offset+1):(gram_offset+count^2)), count, count)
