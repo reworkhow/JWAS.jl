@@ -186,9 +186,11 @@ end
 
 # The structural model uses DataFrames for post-processing. Keep its
 # derived indirect and overall outputs in the historical text format.
-function _sem_direct_trace(folder, trait)
-    prefix = joinpath(folder, "MCMC_samples_marker_effects_genotypes_" * trait)
-    return isfile(prefix * ".jwas") ? prefix * ".jwas" : prefix * ".txt"
+function _sem_trace_path(folder, genotype_name, trait, effect)
+    kind = effect == "direct" ? "" : effect * "_"
+    key = replace("$(kind)marker_effects_$(genotype_name)_$(trait)", ":" => ".")
+    prefix = joinpath(folder, "MCMC_samples_" * key)
+    return effect == "direct" && isfile(prefix * ".jwas") ? prefix * ".jwas" : prefix * ".txt"
 end
 
 function _sem_samples(path)
@@ -196,11 +198,11 @@ function _sem_samples(path)
         ids = marker_trace_info(path).marker_ids
         return DataFrame(map(_gwas_value, read_marker_effects(path)), ids)
     end
-    return CSV.read(path, DataFrame, header=true)
+    return CSV.read(path, DataFrame; header=true, delim=',')
 end
 
-function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_structure,structure_coefficient_path)
-
+function generate_indirect_marker_effect_sample(pheno_vec, output_folder, causal_structure,
+                                                structure_coefficient_path; genotype_name="genotypes")
 
     number_traits = size(causal_structure,1) # the row number of causal structure matrix is number of traits
     trait_vec     = string.(pheno_vec)       # transform the symbol to string
@@ -209,12 +211,10 @@ function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_s
     direct_effect_sample = Dict()
     io_diction  = Dict()
     # read the direct effect sample file and create indirect sample file for each trait
-    for i in 1:number_traits
-        direct_file_name                   = _sem_direct_trace(output_folder, trait_vec[i])
-        direct_effect_sample[trait_vec[i]] = _sem_samples(direct_file_name)
-
-        indirect_file_name = output_folder*"/MCMC_samples_indirect_marker_effects_genotypes_"*trait_vec[i]*".txt"
-        io_diction[trait_vec[i]] = indirect_file_name
+    for trait in trait_vec
+        direct_file_name = _sem_trace_path(output_folder, genotype_name, trait, "direct")
+        direct_effect_sample[trait] = _sem_samples(direct_file_name)
+        io_diction[trait] = _sem_trace_path(output_folder, genotype_name, trait, "indirect")
     end
 
     number_sample = size(direct_effect_sample[trait_vec[1]],1)
@@ -223,11 +223,8 @@ function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_s
     marker_header = permutedims(names(direct_effect_sample[trait_vec[1]]))
 
     # write marker header for each indirect effect file
-    for i in 1:number_traits
-        open(io_diction[trait_vec[i]], "a") do io
-                   writedlm(io, marker_header ,", ")
-               end;
-
+    for trait in trait_vec
+        writedlm(io_diction[trait], marker_header, ',')
     end
 
     # compute the indirect effect in each sample and write to the target file
@@ -248,9 +245,8 @@ function generate_indirect_marker_effect_sample(pheno_vec,output_folder,causal_s
         for k in 1:number_traits
             indirect_effect_this_trait = indirect_effect_current_sample[k,1:end]
             open(io_diction[trait_vec[k]], "a") do io
-                       writedlm(io, indirect_effect_this_trait' ,", ")
-                   end;
-
+                writedlm(io, indirect_effect_this_trait', ',')
+            end
         end
     end
 end
@@ -268,7 +264,8 @@ end
 
 
 
-function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_structure)
+function generate_overall_marker_effect_sample(pheno_vec, output_folder, causal_structure;
+                                              genotype_name="genotypes")
 
     number_traits = size(causal_structure,1) # the row number of causal structure matrix is number of traits
     trait_vec     = string.(pheno_vec)       # transform the symbol to string
@@ -277,16 +274,12 @@ function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_st
     indirect_effect_sample = Dict()
     io_diction  = Dict()
     # read the direct and indirect effect sample file and create overall sample file for each trait
-    for i in 1:number_traits
-        direct_file_name                   = _sem_direct_trace(output_folder, trait_vec[i])
-        direct_effect_sample[trait_vec[i]] = _sem_samples(direct_file_name)
-
-        indirect_file_name                   = output_folder*"/MCMC_samples_indirect_marker_effects_genotypes_"*trait_vec[i]*".txt"
-        indirect_effect_sample[trait_vec[i]] = CSV.read(indirect_file_name,DataFrame,header = true)
-
-        overall_file_name                 = output_folder*"/MCMC_samples_overall_marker_effects_genotypes_"*trait_vec[i]*".txt"
-
-        io_diction[trait_vec[i]] = overall_file_name
+    for trait in trait_vec
+        direct_file_name = _sem_trace_path(output_folder, genotype_name, trait, "direct")
+        indirect_file_name = _sem_trace_path(output_folder, genotype_name, trait, "indirect")
+        direct_effect_sample[trait] = _sem_samples(direct_file_name)
+        indirect_effect_sample[trait] = _sem_samples(indirect_file_name)
+        io_diction[trait] = _sem_trace_path(output_folder, genotype_name, trait, "overall")
     end
 
     number_sample = size(direct_effect_sample[trait_vec[1]],1)
@@ -295,11 +288,8 @@ function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_st
     marker_header = permutedims(names(direct_effect_sample[trait_vec[1]]))
 
     # write marker header for each overall effect file
-    for i in 1:number_traits
-        open(io_diction[trait_vec[i]], "a") do io
-                   writedlm(io, marker_header ,", ")
-               end;
-
+    for trait in trait_vec
+        writedlm(io_diction[trait], marker_header, ',')
     end
 
     # compute the overall effect in each sample and write to the target file
@@ -321,27 +311,28 @@ function generate_overall_marker_effect_sample(pheno_vec,output_folder,causal_st
         for k in 1:number_traits
             overall_effect_this_trait = overall_effect_current_sample[k,1:end]
             open(io_diction[trait_vec[k]], "a") do io
-                       writedlm(io, overall_effect_this_trait' ,", ")
-                   end;
-
+                writedlm(io, overall_effect_this_trait', ',')
+            end
         end
     end
 
 
 end
 
-function generate_marker_effect(pheno_vec, output_folder,causal_structure, effect_type)
+function generate_marker_effect(pheno_vec, output_folder, causal_structure, effect_type;
+                                genotype_name="genotypes", marker_summary=nothing)
 
     number_traits          = size(causal_structure,1) # the row number of causal structure matrix is number of traits
 
     trait_vec              = string.(pheno_vec)       # transform the symbol to string
 
-    # read the marker effects file as the sample
-    sample_file            = CSV.read(output_folder*"/marker_effects_genotypes.txt",DataFrame,delim = ',',header=true,missingstring=["NA"])
-
-    #pick first two columns of sample file, since other effects file share the same column
-    Trait_name_vec = sample_file[:,:Trait]
-    Marker_ID_vec  = sample_file[:,:Marker_ID]
+    # Standalone callers can still regenerate summaries from a completed fit.
+    if isnothing(marker_summary)
+        marker_summary = CSV.read(joinpath(output_folder, "marker_effects_$(genotype_name).txt"),
+                                  DataFrame; delim=',', types=Dict(:Trait => String, :Marker_ID => String))
+    end
+    Trait_name_vec = marker_summary[!, :Trait]
+    Marker_ID_vec  = marker_summary[!, :Marker_ID]
 
 
     # generate the three vectors needed in the effect file
@@ -352,11 +343,7 @@ function generate_marker_effect(pheno_vec, output_folder,causal_structure, effec
     # generate these three vectors
     for i in 1:number_traits
 
-        if effect_type == "direct"
-            current_effect_file_name = _sem_direct_trace(output_folder, trait_vec[i])
-        else
-            current_effect_file_name = output_folder*"/MCMC_samples_"* effect_type *"_marker_effects_genotypes_"*trait_vec[i]*".txt"
-        end
+        current_effect_file_name = _sem_trace_path(output_folder, genotype_name, trait_vec[i], effect_type)
 
         current_effect_file      = _sem_samples(current_effect_file_name)
 
@@ -377,7 +364,7 @@ function generate_marker_effect(pheno_vec, output_folder,causal_structure, effec
     result_df = DataFrame(Trait = Trait_name_vec,Marker_ID = Marker_ID_vec,
                             Estimate = Estimate_vec, SD = SD_vec, Model_Frequency = Model_Frequency_vec )
 
-    CSV.write(output_folder*"/"*effect_type*"_marker_effects_genotypes.txt",result_df)
+    CSV.write(joinpath(output_folder, "$(effect_type)_marker_effects_$(genotype_name).txt"), result_df)
 
 
 end

@@ -175,6 +175,7 @@ println()
         @testset "SEM regression (issue #162)" begin
             include(joinpath(@__DIR__, "unit", "test_sem_issue162.jl"))
         end
+        include(joinpath(@__DIR__, "unit", "test_sem_issue203.jl"))
 
         @testset "SEM Comprehensive Tests" begin
             include(joinpath(@__DIR__, "unit", "test_sem_comprehensive.jl"))

@@ -645,23 +645,24 @@ function runMCMC(mme::MME,df;
             end
         end
     end
+    # Structural coefficients are shared, but each genotype term has its own marker traces.
+    if causal_structure != false && mme.M != 0
+        for Mi in mme.M
+            generate_indirect_marker_effect_sample(mme.lhsVec, output_folder, causal_structure,
+                "structure_coefficient_MCMC_samples.txt"; genotype_name=Mi.name)
+            generate_overall_marker_effect_sample(mme.lhsVec, output_folder, causal_structure;
+                genotype_name=Mi.name)
+            for effect in ("direct", "indirect", "overall")
+                generate_marker_effect(mme.lhsVec, output_folder, causal_structure, effect;
+                    genotype_name=Mi.name, marker_summary=mme.output["marker effects " * Mi.name])
+            end
+        end
+    end
+
     printstyled("\n\nThe version of Julia and Platform in use:\n\n",bold=true)
     versioninfo()
     printstyled("\n\nThe analysis has finished. Results are saved in the returned ",bold=true)
     printstyled("variable and output files.\n\n\n",bold=true)
-
-    # make MCMC samples for indirect marker effect
-    if causal_structure != false
-
-        #generate the MCMC sample file for indirect and direct effect file.
-        generate_indirect_marker_effect_sample(mme.lhsVec,output_folder,causal_structure,"structure_coefficient_MCMC_samples.txt")
-        generate_overall_marker_effect_sample(mme.lhsVec,output_folder,causal_structure)
-
-        # generate marker effet file for direct, indirect, and overall effect
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"direct")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"indirect")
-        generate_marker_effect(mme.lhsVec, output_folder,causal_structure,"overall")
-    end
 
     return mme.output
 
