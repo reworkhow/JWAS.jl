@@ -314,6 +314,20 @@ function _check_streaming_disk_guard!(output_dir::AbstractString,
     return nothing
 end
 
+# Match the Float32 calls emitted by decode_marker!, then square and sum in
+# Float64. Subtracting two raw moments loses most of the variance near a constant.
+@inline function _packed_marker_stats(n0, n1, n2, nobs, marker_id)
+    observed = n0 + n1 + n2
+    observed == 0 && error("Marker $marker_id has only missing values.")
+    μ = Float32((n1 + 2 * n2) / observed)
+    centered = n0 * abs2(Float64(μ)) +
+               n1 * abs2(Float64(1f0 - μ)) +
+               n2 * abs2(Float64(2f0 - μ))
+    # Missing calls decode to the mean before centering and zero afterwards.
+    raw = n1 + 4 * n2 + (nobs - observed) * abs2(Float64(μ))
+    return μ, Float32(centered), Float32(raw)
+end
+
 function _scan_streaming_stats!(file::AbstractString,
                                 separator,
                                 header::Bool,
@@ -329,10 +343,7 @@ function _scan_streaming_stats!(file::AbstractString,
     missing_value32 = Float32(missing_value)
     maf32 = Float32(maf)
 
-    nonmissing_counts = zeros(Int64, nmarkers)
-    missing_counts = zeros(Int64, nmarkers)
-    sums = zeros(Float32, nmarkers)
-    sumsq = zeros(Float32, nmarkers)
+    counts = zeros(Int64, 3, nmarkers)
     keep = trues(nmarkers)
     marker_means = zeros(Float32, nmarkers)
     allele_freq = zeros(Float32, nmarkers)
@@ -360,12 +371,8 @@ function _scan_streaming_stats!(file::AbstractString,
                 fields = _genotype_fields(line, separator; first_line=!header && rows_seen == 1)
                 obs_token = _visit_genotype_calls(fields, rows_seen, nmarkers) do j, token
                     value, is_missing = _parse_genotype_token(token, missing_value32, missing_value)
-                    if is_missing
-                        missing_counts[j] += 1
-                    else
-                        nonmissing_counts[j] += 1
-                        sums[j] += value
-                        sumsq[j] += value * value
+                    if !is_missing
+                        counts[1 + Int(value), j] += 1
                     end
                     if packed_io !== nothing
                         _pack_genotype!(packed_row, j, value, is_missing)
@@ -388,17 +395,10 @@ function _scan_streaming_stats!(file::AbstractString,
     end
 
     @showprogress desc="preparing packed genotypes ..." for j in 1:nmarkers
-        nn = nonmissing_counts[j]
-        if nn == 0
-            marker_name = marker_ids[j]
-            error("Marker $(marker_name) has only missing values.")
-        end
-
-        μ = sums[j] / nn
+        μ, ss_centered, ss_raw = _packed_marker_stats(
+            counts[1, j], counts[2, j], counts[3, j], nobs, marker_ids[j])
         marker_means[j] = μ
         allele_freq[j] = μ / 2.0f0
-        ss_centered = sumsq[j] - μ * sums[j]
-        ss_raw = sumsq[j] + missing_counts[j] * (μ * μ)
         xp_all[j] = center ? ss_centered : ss_raw
 
         if quality_control
@@ -831,39 +831,29 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
     @showprogress desc="preparing packed genotypes (dense) ..." for j in 1:nMarkersAll
         col = view(X, :, j)
         miss = BitVector(undef, nObs)
-        n_nonmissing = 0
-        sum_nonmissing = 0.0f0
+        n0 = n1 = n2 = 0
 
         @inbounds for i in 1:nObs
             v = col[i]
             is_missing = (v == missing_value32)
             miss[i] = is_missing
-            if !is_missing
-                if !(v == 0.0f0 || v == 1.0f0 || v == 2.0f0)
-                    error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
-                end
-                n_nonmissing += 1
-                sum_nonmissing += v
+            is_missing && continue
+            if v == 0f0
+                n0 += 1
+            elseif v == 1f0
+                n1 += 1
+            elseif v == 2f0
+                n2 += 1
+            else
+                error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
             end
         end
 
-        if n_nonmissing == 0
-            error("Marker $(marker_ids_all[j]) has only missing values.")
-        end
-
-        μ = sum_nonmissing / n_nonmissing
+        μ, ss_centered, ss_raw = _packed_marker_stats(n0, n1, n2, nObs, marker_ids_all[j])
         marker_means[j] = μ
         allele_freq[j] = μ / 2.0f0
         missing_masks[j] = miss
 
-        ss_centered = 0.0f0
-        ss_raw = 0.0f0
-        @inbounds for i in 1:nObs
-            v = miss[i] ? μ : col[i]
-            d = v - μ
-            ss_centered += d * d
-            ss_raw += v * v
-        end
         xpRinvx_all[j] = center ? ss_centered : ss_raw
 
         if quality_control

@@ -43,6 +43,43 @@ end
         cd(tmpdir) do
             write_lowmem_genotype_file("geno.csv")
 
+            @testset "Packed norms match decoded calls even for almost constant SNPs" begin
+                μ, centered, raw = JWAS._packed_marker_stats(0, 999_999, 1, 1_000_000, "rare")
+                @test μ == Float32(1.000001)
+                @test centered == Float32(0.999999)
+                @test raw == 1_000_003f0
+                @test_throws r"empty has only missing" JWAS._packed_marker_stats(0, 0, 0, 5, "empty")
+                n = 50_000
+                open("norms.csv", "w") do io
+                    println(io, "ID,snp9,fixed,snp1,imputed")
+                    for i in 1:n
+                        println(io, i, ',', i <= 2 ? 2 : 1, ",1,", i % 3, ',',
+                                i % 5 == 0 ? 9 : (i <= 3 ? 0 : 1))
+                    end
+                end
+                decoded = zeros(Float32, n)
+                for mode in (:lowmem, :dense), center in (false, true)
+                    prefix = prepare_streaming_genotypes("norms.csv";
+                        output_prefix="norms_$(mode)_$center", conversion_mode=mode,
+                        quality_control=center, center, missing_value=9.0)
+                    geno = get_genotypes(prefix, 1.0; storage=:stream)
+                    try
+                        backend = geno.stream_backend
+                        expected = center ? ["snp9", "snp1", "imputed"] : ["snp9", "fixed", "snp1", "imputed"]
+                        @test backend.markerID == expected
+                        for (j, id) in enumerate(backend.markerID)
+                            JWAS.decode_marker!(decoded, backend, j)
+                            @test backend.xpRinvx[j] == Float32(sum(x -> abs2(Float64(x)), decoded))
+                            if center && id == "snp9"
+                                @test backend.xpRinvx[j] ≈ 1.99992 rtol=1e-7
+                            end
+                        end
+                    finally
+                        close(geno)
+                    end
+                end
+            end
+
             @testset "QC and decode parity vs dense" begin
                 prefix = JWAS.prepare_streaming_genotypes("geno.csv";
                                                           separator=',',
