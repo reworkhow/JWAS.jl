@@ -31,14 +31,13 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
     ############################################################################
     #location parameters
     #mme.sol (its starting values were set in runMCMC)
-    mme.solMean, mme.solMean2  = zero(mme.sol),zero(mme.sol)
+    mme.solMean, mme.solMean2 = _posterior_moments(mme.sol)
     #residual variance
-    mme.meanVare  = zero(mme.R.val)
-    mme.meanVare2 = zero(mme.R.val)
+    mme.meanVare, mme.meanVare2 = _posterior_moments(mme.R.val)
 
     #polygenic effects (pedigree), e.g, Animal+ Maternal
     if mme.pedTrmVec != 0
-       mme.G0Mean,mme.G0Mean2  = zero(mme.Gi),zero(mme.Gi)
+       mme.G0Mean, mme.G0Mean2 = _posterior_moments(mme.Gi)
     end
     #marker effects
     if mme.M != 0
@@ -86,38 +85,18 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
             if Mi.δ === false
                 Mi.δ = [ones(eltype(Mi.α[trait]), Mi.nMarkers) for trait in 1:Mi.ntraits]
             end
-            Mi.meanAlpha          = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
-            Mi.meanAlpha2         = [zero(Mi.α[traiti]) for traiti = 1:Mi.ntraits] #marker effects
+            Mi.meanAlpha = _posterior_zeros.(Mi.α)
+            Mi.meanAlpha2 = _posterior_zeros.(Mi.α)
             Mi.meanDelta          = Mi.method == "BayesR" ? [zeros(Float64, Mi.nMarkers) for _ in 1:Mi.ntraits] :
                                                            zero.(Mi.δ)
-            Mi.meanVara           = zero(mme.R.val)  #posterir mean of variance for marker effect
-            Mi.meanVara2          = zero(mme.R.val)  #variable to save variance for marker effect
-            Mi.meanScaleVara      = zero(mme.R.val) #variable to save Scale parameter for prior of marker effect variance
-            Mi.meanScaleVara2     = zero(mme.R.val)  #variable to save Scale parameter for prior of marker effect variance
+            # BayesB stores a separate G for each marker and skips this summary.
+            Mi.meanVara, Mi.meanVara2 = _posterior_moments(Mi.method == "BayesB" ? mme.R.val : Mi.G.val)
+            Mi.meanScaleVara, Mi.meanScaleVara2 = _posterior_moments(Mi.G.scale)
             if is_multi_trait
-                # if is_mega_trait
-                if Mi.G.constraint==true
-                    Mi.π        = zeros(Mi.ntraits)
-                    Mi.mean_pi  = zeros(Mi.ntraits)
-                    Mi.mean_pi2 = zeros(Mi.ntraits)
-                else
-                    Mi.π,Mi.mean_pi,Mi.mean_pi2 = copy(Mi.π),copy(Mi.π),copy(Mi.π)
-                    if Mi.estimatePi == true
-                      for key in keys(Mi.mean_pi)
-                        Mi.mean_pi[key]=0.0
-                        Mi.mean_pi2[key]=0.0
-                      end
-                    end
-                    #if methods == "BayesCC"  labels,BigPi,BigPiMean=setPi(Pi)
-                end
-            else
-                if Mi.π isa AbstractVector
-                    Mi.mean_pi = zeros(eltype(Mi.π), length(Mi.π))
-                    Mi.mean_pi2 = zeros(eltype(Mi.π), length(Mi.π))
-                else
-                    Mi.mean_pi,Mi.mean_pi2 = 0.0,0.0      #inclusion probability
-                end
+                Mi.π = Mi.G.constraint ? zeros(Mi.ntraits) : copy(Mi.π)
             end
+            Mi.mean_pi = is_multi_trait && !Mi.estimatePi ? copy(Mi.π) : _posterior_zeros(Mi.π)
+            Mi.mean_pi2 = _posterior_zeros(Mi.π)
             if Mi.method == "BayesR"
                 Mi.meanDeltaClass = [zeros(Float64, Mi.nMarkers, length(BAYESR_GAMMA)) for traiti = 1:Mi.ntraits]
                 if mme.MCMCinfo.printout_model_info == true
@@ -411,13 +390,12 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
         if iter>burnin && (iter-burnin)%output_samples_frequency == 0
             #MCMC samples from posterior distributions
             nsamples       = (iter-burnin)/output_samples_frequency
-            output_posterior_mean_variance(mme,nsamples)
-            #mean and variance of posterior distribution
             if mme.pedTrmVec!=0
                 polygenic_effects_variance = inv(mme.rndTrmVec[polygenic_pos].Gi.val) 
             else
                 polygenic_effects_variance=false 
             end
+            output_posterior_mean_variance(mme, nsamples, polygenic_effects_variance)
             output_MCMC_samples(mme,mme.R.val,polygenic_effects_variance,outfile)
              if causal_structure != false
                  writedlm(causal_structure_outfile,sample4λ_vec',',')

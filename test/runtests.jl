@@ -121,6 +121,7 @@ println()
 
         @testset "Output and EBV" begin
             include(joinpath(@__DIR__, "unit", "test_output_ebv.jl"))
+            include(joinpath(@__DIR__, "unit", "test_posterior_moments.jl"))
         end
 
         @testset "Pedigree Algorithms" begin

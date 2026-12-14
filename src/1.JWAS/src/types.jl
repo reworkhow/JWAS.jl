@@ -136,7 +136,8 @@ mutable struct Genotypes
   δ
   π
 
-  meanAlpha         #arrays of results
+  # Posterior *2 fields store central second moments (population variances).
+  meanAlpha
   meanAlpha2
   meanDelta
   meanDeltaClass
@@ -170,7 +171,7 @@ mutable struct MarkerAnnotations
     design_matrix
     coefficients
     mean_coefficients
-    mean_coefficients2
+    mean_coefficients2  # posterior variance
     variance
     liability
     mu
@@ -193,8 +194,7 @@ mutable struct MarkerAnnotations
         matrix = convert(Matrix{Float64}, design_matrix)
         nrows, ncols = size(matrix)
         coeffs = coefficients === nothing ? (nsteps == 1 ? zeros(Float64, ncols) : zeros(Float64, ncols, nsteps)) : coefficients
-        mean_coeffs = zero(coeffs)
-        mean_coeffs2 = zero(coeffs)
+        mean_coeffs, mean_coeffs2 = _posterior_moments(coeffs)
         thresholds = nsteps == 1 ? Float64[-Inf, 0.0, Inf] : [Float64[-Inf, 0.0, Inf] for _ in 1:nsteps]
         step_variance = nsteps == 1 ? Float64(variance) : fill(Float64(variance), nsteps)
         liabilities = nsteps == 1 ? zeros(Float64, nrows) : zeros(Float64, nrows, nsteps)
@@ -290,7 +290,7 @@ mutable struct MME
     GiNew                                         #specific for lambda version of MME (single-trait)
     scalePed
     G0Mean
-    G0Mean2
+    G0Mean2  # posterior variance
 
     rndTrmVec::Array{RandomEffect,1}              #General (including i.i.d.) random effects
                                                   #may merge pedTrmVec here
@@ -302,7 +302,7 @@ mutable struct MME
     ROld                #initilized to 0 ??       #residual variance (single-trait) for
     # scaleR                                      #scale parameters
     meanVare
-    meanVare2
+    meanVare2  # posterior variance
 
     invweights                                    #heterogeneous residuals
 
@@ -324,7 +324,7 @@ mutable struct MME
 
     sol
     solMean
-    solMean2
+    solMean2  # posterior variance
 
     causal_structure
 

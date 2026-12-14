@@ -91,6 +91,7 @@ end
 """
     estimate_marker_memory(nObs, nMarkers;
                            element_bytes,
+                           ntraits=1,
                            has_nonunit_weights=false,
                            block_starts=false,
                            storage_mode=:dense)
@@ -99,6 +100,7 @@ Estimate major marker-path memory components in bytes.
 """
 function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
                                 element_bytes::Integer,
+                                ntraits::Integer=1,
                                 has_nonunit_weights::Bool=false,
                                 block_starts=false,
                                 storage_mode::Symbol=:dense)
@@ -108,6 +110,7 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
     if element_bytes <= 0
         error("element_bytes must be a positive integer.")
     end
+    ntraits > 0 || throw(ArgumentError("ntraits must be positive."))
 
     if !(storage_mode in (:dense,:stream))
         error("storage_mode must be :dense or :stream.")
@@ -155,8 +158,10 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
         bytes_marker_means = nMarkers128*bytes_per_val
         bytes_xpRinvx = nMarkers128*bytes_per_val
     end
+    # Both the posterior mean and the central moment use Float64 at either sampler precision.
+    bytes_marker_moments = 2 * sizeof(Float64) * nMarkers128 * ntraits
     bytes_total    = bytes_X + bytes_xRinv + bytes_XRinv + bytes_XpRinvX + bytes_xpRinvx +
-                     bytes_decode_buffer + bytes_packed_row_buffer + bytes_marker_means
+                     bytes_decode_buffer + bytes_packed_row_buffer + bytes_marker_means + bytes_marker_moments
 
     return (
         bytes_X = bytes_X,
@@ -167,6 +172,7 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
         bytes_decode_buffer = bytes_decode_buffer,
         bytes_packed_row_buffer = bytes_packed_row_buffer,
         bytes_marker_means = bytes_marker_means,
+        bytes_marker_moments = bytes_marker_moments,
         bytes_total = bytes_total
     )
 end

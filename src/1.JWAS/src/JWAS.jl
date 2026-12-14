@@ -507,6 +507,7 @@ function runMCMC(mme::MME,df;
             bytes_per_value = Mi.storage_mode == :stream ? sizeof(Float32) : sizeof(eltype(Mi.genotypes))
             est = estimate_marker_memory(Mi.nObs,Mi.nMarkers;
                                          element_bytes=bytes_per_value,
+                                         ntraits=RRM == false ? Mi.ntraits : size(RRM, 2),
                                          has_nonunit_weights=has_nonunit_weights,
                                          block_starts=mme.MCMCinfo.fast_blocks,
                                          storage_mode=Mi.storage_mode)
@@ -534,6 +535,7 @@ function runMCMC(mme::MME,df;
                     "xpRinvx=$(format_bytes_human(est.bytes_xpRinvx))"
             end
 
+            context_str *= ", marker_moments=$(format_bytes_human(est.bytes_marker_moments))"
             copies_dense_blocks && (context_str *= ", XArray=$(format_bytes_human(copied_block_bytes))")
             shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
             packed_extra = if packed_fast_blocks || metal_extension !== nothing
@@ -562,8 +564,9 @@ function runMCMC(mme::MME,df;
                 Int128(0)
             end
             if packed_multitrait
+                # α, β, δ and meanDelta. Marker moments are included in est above.
                 trait_bytes = Int128(mme.nModels) *
-                              (6 * sizeof(Float32) * Int128(Mi.nMarkers) + sizeof(Float64) * Int128(Mi.nObs))
+                              (4 * sizeof(Float32) * Int128(Mi.nMarkers) + sizeof(Float64) * Int128(Mi.nObs))
                 context_str *= ", trait_state=$(format_bytes_human(trait_bytes))"
                 packed_extra += trait_bytes
                 if has_marker_annotations(Mi)

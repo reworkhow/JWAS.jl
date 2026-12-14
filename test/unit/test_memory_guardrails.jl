@@ -16,7 +16,12 @@ using JWAS.Datasets
         @test est.bytes_XRinvArray == 0
         @test est.bytes_XpRinvX == 0
         @test est.bytes_xpRinvx == 20 * 4
-        @test est.bytes_total == est.bytes_X + est.bytes_xpRinvx
+        @test est.bytes_marker_moments == 20 * 2 * sizeof(Float64)
+        @test est.bytes_total == est.bytes_X + est.bytes_xpRinvx + est.bytes_marker_moments
+        for storage_mode in (:dense, :stream)
+            two = JWAS.estimate_marker_memory(50_000, 1_000_000; element_bytes=4, ntraits=2, storage_mode)
+            @test two.bytes_marker_moments == 32_000_000
+        end
     end
 
     @testset "estimate_marker_memory non-block non-unit weights" begin
