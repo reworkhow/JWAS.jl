@@ -49,13 +49,18 @@ The script checks residuals and projections against immediate marker updates for
 
 ### Reproduction on macOS
 
-From the repository root, use an empty scratch directory. The final command writes the CSV reports in its `report` subdirectory.
+This pilot predates the shared CPU decoder. It relies on the old single-marker
+dispatch. Run it with the archived source at `18ac94e6` from the repository root.
+For the production comparison see the [50,000 × 50,000 benchmark](../2026-12-13-packed-cpu-209/README.md).
 
 ```sh
 set -e
 work=$(mktemp -d)
+mkdir "$work/original"
+git archive 18ac94e6 Project.toml src ext | tar -x -C "$work/original"
+julia --project="$work/original" --startup-file=no -e 'using Pkg; Pkg.instantiate()'
 for mode in prepare profile single tile gram compare; do
-    OPENBLAS_NUM_THREADS=3 julia --threads=2 --project=. --startup-file=no \
+    OPENBLAS_NUM_THREADS=3 julia --threads=2 --project="$work/original" --startup-file=no \
         benchmarks/packed_cpu_ordered_tiles.jl "$mode" "$work"
 done
 ```

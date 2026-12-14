@@ -1,4 +1,5 @@
-# Standalone experiment for #209. Run in its own Julia process, see the report.
+# The original pilot and the production cache check use different JWAS revisions.
+# See the corresponding benchmark reports for the commands.
 using JWAS, LinearAlgebra, Random, DataFrames, CSV, Statistics, DelimitedFiles, Mmap
 
 const MODE = Symbol(ARGS[1])
@@ -71,9 +72,10 @@ function setup(backend)
     return nothing
 end
 
-# Only this benchmark process adds a more specific dispatch to runMCMC.
-# The one-column case invokes the unmodified JWAS implementation.
-function JWAS.packed_mt_bayesc_sweep!(::Nothing, geno::JWAS.Genotypes, residuals, vare)
+# Intercept the first sweep to select the scratch reader for the macOS
+# disk test. Both production cases invoke their revision's own sampler.
+const OrdinaryWorkspace = isdefined(JWAS, :CPUPackedOrdinaryWorkspace) ? JWAS.CPUPackedOrdinaryWorkspace : Nothing
+function JWAS.packed_mt_bayesc_sweep!(w::OrdinaryWorkspace, geno::JWAS.Genotypes, residuals, vare)
     if SWEEP[] == 0
         start = time_ns()
         WORK[] = setup(geno.stream_backend)
@@ -83,8 +85,8 @@ function JWAS.packed_mt_bayesc_sweep!(::Nothing, geno::JWAS.Genotypes, residuals
     start = time_ns()
     if MODE == :profile && 11 <= SWEEP[] <= 18
         profile_sweep!(geno, residuals, vare)
-    elseif MODE in (:single, :profile)
-        invoke(JWAS.packed_mt_bayesc_sweep!, Tuple{Nothing,Any,Any,Any}, nothing, geno, residuals, vare)
+    elseif MODE in (:single, :profile, :optimized)
+        invoke(JWAS.packed_mt_bayesc_sweep!, Tuple{OrdinaryWorkspace,Any,Any,Any}, w, geno, residuals, vare)
     else
         tiled!(WORK[], geno, residuals, vare)
     end
@@ -218,6 +220,10 @@ function fit(seed, cache; warmup=false)
             @assert (cache == :warm ? reads < logical / 20 : reads >= logical * 0.85) (cache, reads, logical)
             MODE == :profile || CSV.write(joinpath(DIR, "$(MODE)_$(cache)_$seed.csv"),
                                           run.value["marker effects tile_geno"])
+            if MODE in (:single, :optimized)
+                cp(joinpath(folder, "MCMC_samples_residual_variance.txt"),
+                   joinpath(DIR, "$(MODE)_$(cache)_$(seed)_residuals.txt"))
+            end
         end
         return (; method=MODE, cache, seed, steps, burn, reads, seconds=run.time,
                 sweep_seconds=SWEEP_NS[]/1e9, setup_seconds=SETUP_NS[]/1e9,
@@ -293,9 +299,10 @@ function canonical(id)
     occursin(r"^[+-]?\d+(?:\.0+)?$", name) ? string(parse(Int, first(split(name, '.')))) : name
 end
 
-function compare()
+function compare(; production=false)
     out = joinpath(DIR, "report")
     mkpath(out)
+    methods = production ? (:single, :optimized) : (:single, :tile, :gram)
     rows, samples = NamedTuple[], DataFrame[]
     function load_table(method, cache, seed, trait)
         table = CSV.read(joinpath(DIR, "$(method)_$(cache)_$seed.csv"), DataFrame)
@@ -305,7 +312,13 @@ function compare()
         @assert nrow(keep) == P && allunique(keep.Marker_ID) && Set(keep.Marker_ID) == Set(IDS)
         return keep
     end
-    for cache in (:warm, :bypass), seed in SEEDS, trait in ("y", "z"), method in (:single, :tile, :gram)
+    if production
+        for cache in (:warm, :bypass), seed in SEEDS, method in methods
+            @assert read(joinpath(DIR, "single_warm_$(seed)_residuals.txt")) ==
+                    read(joinpath(DIR, "$(method)_$(cache)_$(seed)_residuals.txt"))
+        end
+    end
+    for cache in (:warm, :bypass), seed in SEEDS, trait in ("y", "z"), method in methods
         a = load_table(:single, :warm, seed, trait)
         b = load_table(method, cache, seed, trait)
         joined = innerjoin(a, b; on=:Marker_ID, validate=(true, true), renamecols="_reference"=>"_tested")
@@ -318,29 +331,38 @@ function compare()
             l = joined[!, string(metric, "_reference")]
             r = joined[!, string(metric, "_tested")]
             @assert all(isfinite, l) && all(isfinite, r)
-            method == :gram || @assert l == r
+            method == :gram || @assert isequal(l, r)
             push!(rows, (; method, cache, seed, trait, metric, n=nrow(joined), corr=cor(l, r),
                 max_abs=maximum(abs.(l .- r)), rms=sqrt(mean(abs2, l .- r))))
         end
     end
-    runs = vcat([CSV.read(joinpath(DIR, "$(m)_times.csv"), DataFrame) for m in (:single, :tile, :gram)]...)
-    @assert nrow(runs) == 12
+    runs = vcat([CSV.read(joinpath(DIR, "$(m)_times.csv"), DataFrame) for m in methods]...)
+    @assert nrow(runs) == length(methods) * length(SEEDS) * 2
     CSV.write(joinpath(out, "measurements.csv"), runs)
-    profile = CSV.read(joinpath(DIR, "profile_times.csv"), DataFrame)
-    @assert nrow(profile) == length(SEEDS) * 2 * 7 * 4
-    CSV.write(joinpath(out, "profile.csv"), combine(groupby(profile, [:cache, :stage]),
-        :seconds => median => :median_seconds, :allocated => median => :median_bytes))
+    if !production
+        profile = CSV.read(joinpath(DIR, "profile_times.csv"), DataFrame)
+        @assert nrow(profile) == length(SEEDS) * 2 * 7 * 4
+        CSV.write(joinpath(out, "profile.csv"), combine(groupby(profile, [:cache, :stage]),
+            :seconds => median => :median_seconds, :allocated => median => :median_bytes))
+    end
     CSV.write(joinpath(out, "comparisons.csv"), DataFrame(rows))
     CSV.write(joinpath(out, "joined_sample.csv"), vcat(samples...))
 end
 
 if MODE == :prepare
     prepare()
-elseif MODE in (:single, :tile, :gram, :profile)
+elseif MODE == :optimized
+    OrdinaryWorkspace === Nothing && error("Use the updated JWAS project for optimized.")
     measure()
+elseif MODE in (:single, :tile, :gram, :profile)
+    OrdinaryWorkspace === Nothing ||
+        error("Use the JWAS project at 18ac94e6 for this historical pilot. See benchmarks/reports/2026-12-13-packed-cpu-ordered-tiles/README.md.")
+    measure()
+elseif MODE == :compare_production
+    compare(; production=true)
 elseif MODE in (:compare, :check)
     check_tiles()
     MODE == :compare && compare()
 else
-    error("Select prepare, single, tile, gram, profile, check or compare.")
+    error("Select prepare, single, tile, gram, profile, check, compare, optimized or compare_production.")
 end
