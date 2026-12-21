@@ -3,6 +3,14 @@
 This folder contains reproducible benchmark scripts for large-data streaming
 BayesC performance and memory studies.
 
+## Multi-trait BayesC posterior checks
+
+The [posterior validation report](reports/2026-12-21-bayesc-posterior/README.md)
+compares dense CPU, packed CPU and packed Metal with an exact small-model
+posterior. It also measures effective samples per hour, Monte Carlo error,
+fit time and peak memory on a 3,534-individual panel. Reproduction commands
+for [bayesc_posterior.jl](bayesc_posterior.jl) are in the report.
+
 ## Conversion Benchmark Notes
 
 `prepare_streaming_genotypes(...)` is a one-time out-of-core conversion stage.
