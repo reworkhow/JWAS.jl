@@ -98,6 +98,10 @@ println()
         include(joinpath(@__DIR__, "unit", "test_packed_bayesian_alphabets.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_multitrait_bayesc.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_sampler_ii.jl"))
+        include(joinpath(@__DIR__, "reference", "bayesc_chains.jl"))
+        include(joinpath(@__DIR__, "unit", "test_bayesc_exact.jl"))
+        include(joinpath(@__DIR__, "unit", "test_bayesc_mixing.jl"))
+        include(joinpath(@__DIR__, "unit", "test_bayesc_posterior.jl"))
 
         @testset "Streaming Prepare (Low Memory)" begin
             include(joinpath(@__DIR__, "unit", "test_streaming_prepare_lowmem.jl"))
