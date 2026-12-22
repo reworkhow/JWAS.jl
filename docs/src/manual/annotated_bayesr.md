@@ -328,6 +328,12 @@ given current marker classes delta_j:
 
 ## Input Requirements
 
+Both single-trait and two-trait BayesR support
+[annotation storage and sampling order](annotated_bayesc.md#Annotation-storage-and-sampling-order).
+The default is `annotation_storage=:auto` with `shuffle_annotations=false`.
+Enabling shuffling draws a new slope order in each nonempty regression of
+the three-step or seven-step tree.
+
 - Current support is:
   - single-trait dense `method="BayesR"`
   - single-trait dense `method="BayesR"` with `fast_blocks != false` and `independent_blocks=false`

@@ -54,6 +54,11 @@ submodels:
 
 ## Input Requirements
 
+The same [annotation storage and sampling order](annotated_bayesc.md#Annotation-storage-and-sampling-order)
+options apply to both traits. The default is `annotation_storage=:auto` with
+`shuffle_annotations=false`. If enabled, shuffling occurs separately in each
+nonempty regression of the three-step tree.
+
 - Use two traits with `method="BayesC"`.
 - Pass annotations through `get_genotypes(...; annotations=...)`.
 - `annotations` must be a numeric matrix with one row per marker in the raw genotype input.
