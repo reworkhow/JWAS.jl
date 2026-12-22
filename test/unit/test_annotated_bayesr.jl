@@ -90,6 +90,9 @@ using Random
                     err = bayesr_annotation_run_error(model, stream_pheno; memory_guard=:off)
                     @test err isa ErrorException
                     @test occursin("storage=:dense", sprint(showerror, err))
+                    blocked = bayesr_annotation_run_error(model, stream_pheno; fast_blocks=2)
+                    @test blocked isa ArgumentError
+                    @test occursin("requires BayesC", sprint(showerror, blocked))
                 finally
                     JWAS.close_streaming_backend!(annotated_bayesr_mt_stream.stream_backend)
                 end
@@ -201,6 +204,58 @@ using Random
         @test size(ann.coefficients) == (size(annotations, 2) + 1, 7)
         @test size(ann.snp_pi) == (model.M[1].nMarkers, 16)
         @test all(abs.(sum(ann.snp_pi, dims=2) .- 1.0) .< 1e-10)
+    end
+
+    @testset "Two-trait annotated BayesR fast blocks" begin
+        rng = MersenneTwister(172)
+        n, p = 16, 7
+        data = DataFrame(ID=string.(1:n), y1=randn(rng, n), y2=randn(rng, n),
+                         weights=repeat([0.5, 1.0, 2.0, 1.0], 4))
+        global mt_block_bayesr = get_genotypes(
+            rand(rng, 0:2, n, p), [0.3 0.1; 0.1 0.4]; method="BayesR",
+            annotations=randn(rng, p, 2), quality_control=false)
+
+        mktempdir() do tmp
+            function fit(blocks, independent, starts, chain_length)
+                model = build_model("y1 = intercept + mt_block_bayesr\ny2 = intercept + mt_block_bayesr",
+                                    [1.0 0.2; 0.2 1.0])
+                folder = tempname(tmp)
+                output = runMCMC(model, copy(data); chain_length, burnin=2, output_samples_frequency=2,
+                    fast_blocks=blocks, independent_blocks=independent, heterogeneous_residuals=true,
+                    seed=172, output_folder=folder, printout_model_info=false,
+                    output_marker_effect_samples=false, outputEBV=false, output_heritability=false)
+
+                term = only(model.M)
+                @test model.MCMCinfo.fast_blocks == starts
+                @test model.MCMCinfo.independent_blocks == independent
+                @test size.(term.MArray, 2) == diff([starts; p + 1])
+                @test all(block -> parent(block) === term.genotypes, term.MArray)
+                metadata = only(eachrow(output["MCMC metadata"]))
+                @test metadata.effective_passes == 6
+                samples = joinpath(folder, "MCMC_samples_residual_variance.txt")
+                @test metadata.retained_draws == 2 == countlines(samples) - 1
+
+                markers = output["marker effects mt_block_bayesr"]
+                @test nrow(markers) == 2p
+                @test Set(zip(markers.Trait, markers.Marker_ID)) ==
+                      Set((t, string(j)) for t in ("y1", "y2") for j in 1:p)
+                @test all(isfinite, markers.Estimate)
+                @test all(isapprox.(markers.Model_Frequency, 1 .- markers.Class1_Frequency))
+                @test nrow(output["pi_mt_block_bayesr"]) == 16
+                @test vec(sum(term.annotations.snp_pi, dims=2)) ≈ ones(p)
+                coefficients = output["annotation coefficients mt_block_bayesr"]
+                @test nrow(coefficients) == 3 * 7
+                @test all(isfinite, coefficients.Estimate)
+                return coefficients
+            end
+
+            # Automatic width is four. Explicit starts already count outer passes.
+            sequential = fit(true, false, [1, 5], 24)
+            independent = fit(4, true, [1, 5], 24)
+            @test independent == fit(true, true, [1, 5], 24)
+            @test independent != sequential
+            fit([1, 3, 6], false, [1, 3, 6], 6)
+        end
     end
 
     @testset "multi-trait BayesR genetic2marker uses class scales" begin

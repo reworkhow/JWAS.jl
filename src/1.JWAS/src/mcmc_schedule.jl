@@ -9,6 +9,7 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
     if fast_blocks !== false
         mme.M != 0 || throw(ArgumentError("fast_blocks requires a genotype term."))
         genotype = first(mme.M)
+        block_size = nothing
         if fast_blocks isa AbstractVector{<:Integer}
             # Explicit starts already use outer passes as the chain length.
             fast_blocks = collect(Int, fast_blocks)
@@ -25,6 +26,16 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
             RRM === false && (passes = div(chain_length, block_size))
         else
             error("fast_blocks must be false, true, a positive number, or a vector of block start positions.")
+        end
+        # All terms share the starts computed for the first panel. Check that
+        # later panels neither lose a block nor silently enlarge the final one.
+        if length(mme.M) > 1 && any(g -> g.method == "BayesR" && g.ntraits == 2, mme.M)
+            for g in mme.M
+                tail = g.nMarkers - last(fast_blocks) + 1
+                if tail < 1 || (block_size !== nothing && tail > block_size)
+                    throw(ArgumentError("Two-trait BayesR requires compatible block starts across genotype terms. Choose explicit starts valid for every panel."))
+                end
+            end
         end
     end
 

@@ -519,7 +519,7 @@ function runMCMC(mme::MME,df;
                                          storage_mode=Mi.storage_mode)
             # RRM builds no block arrays.
             copies_dense_blocks = RRM == false && Mi.storage_mode === :dense &&
-                                  mme.MCMCinfo.fast_blocks != false && !uses_dense_block_views(Mi.method)
+                                  mme.MCMCinfo.fast_blocks != false && !uses_dense_block_views(Mi)
             copied_block_bytes = copies_dense_blocks ? est.bytes_X : Int128(0)
             retained_extra = shared_genotypes ?
                 max(Int128(genotype_storage_report(Mi).backing_matrix_bytes) - est.bytes_X, Int128(0)) : Int128(0)

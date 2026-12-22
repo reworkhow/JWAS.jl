@@ -198,7 +198,7 @@ annotated_bayesr_mt_default_row() = fill(1.0 / length(ANNOTATED_BAYESR_MT_STATES
     return 1 + Int(d1) + 2 * Int(d2)
 end
 
-function annotated_bayesr_mt_state_index(state::AbstractVector{<:Integer})
+function annotated_bayesr_mt_state_index(state::Union{AbstractVector{<:Integer},NTuple{2,Int}})
     length(state) == 2 || error("Annotated multi-trait BayesR expects 2-trait class labels.")
     key = (Int(state[1]), Int(state[2]))
     for (idx, candidate) in enumerate(ANNOTATED_BAYESR_MT_STATES)
