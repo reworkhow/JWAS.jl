@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Enable fast blocks for dense annotated two-trait BayesR with unconstrained
+  marker covariance (#172). Set `fast_blocks=true` for sequential updates.
+  Add `independent_blocks=true` to opt into approximate parallel updates.
+  Ordinary sweeps remain the default.
+
 ## v3.3.3 — 2026-12-13
 
 - Reject partially observed training records in multi-trait marker models
