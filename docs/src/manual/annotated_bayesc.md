@@ -69,6 +69,39 @@ submodel:
 For the dense 2-trait method and its restrictions, see
 [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md).
 
+## Annotation storage and sampling order
+
+Single-trait and two-trait BayesC and BayesR accept the same options in
+`get_genotypes`. For example, to shuffle the annotation coefficients, use
+
+```julia
+geno = get_genotypes("genotypes.txt", G; method="BayesC", annotations=A,
+                     annotation_storage=:auto, shuffle_annotations=true)
+```
+
+Supply a numeric matrix or a sparse matrix with one row per raw marker. After
+marker filtering, `annotation_storage=:auto` (the default) treats the intercept
+as a column of ones without storing it. JWAS chooses storage for each column
+using the retained markers.
+
+| Column | Stored data |
+| --- | --- |
+| All values are zero or one | Row and column indices of the ones |
+| Other numeric values, at most 25% nonzero | Row indices and nonzero Float64 values |
+| Other numeric values, over 25% nonzero | Dense Float64 values |
+
+Use `annotation_storage=:dense` for the explicit Float64 design including the
+intercept. This option is independent of `storage`, which controls genotypes.
+Both modes keep the original annotation labels and output order.
+
+By default, `shuffle_annotations=false` samples slopes in input order. Set it
+to `true` to draw a fresh permutation after sampling the intercept in each
+nonempty probit regression. This leaves marker order and block schedules
+unchanged. Shuffling changes the random draws consumed by a chain. Even with
+fixed order, small rounding differences between dense and sparse sums can
+lead to different draws later in a chain. Keep storage, order and seed fixed
+when reproducing a run.
+
 ## Dense Example
 
 ```julia

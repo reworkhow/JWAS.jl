@@ -2,12 +2,25 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v3.4.0 — 2026-12-21
 
+- Reduce annotation memory use for single-trait and two-trait BayesC and
+  BayesR (#171). After marker filtering, `get_genotypes` now defaults to
+  `annotation_storage=:auto`. It stores binary features as indices, other
+  columns with at most 25% nonzero values as sparse numeric data, and the
+  remaining columns as dense Float64 values. Use `annotation_storage=:dense`
+  for an explicit Float64 design with an intercept.
+- Set `shuffle_annotations=true` in `get_genotypes` to shuffle the slopes
+  after the intercept in each nonempty probit regression. The default
+  remains fixed order. Output labels and marker order are unchanged.
+  See the [annotation benchmarks](benchmarks/reports/2026-12-21-hybrid-annotations/README.md).
 - Enable fast blocks for dense annotated two-trait BayesR with unconstrained
   marker covariance (#172). Set `fast_blocks=true` for sequential updates.
   Add `independent_blocks=true` to opt into approximate parallel updates.
-  Ordinary sweeps remain the default.
+  Ordinary sweeps remain the default. See the
+  [block benchmarks](benchmarks/reports/2026-12-21-mt-bayesr-fast-blocks/README.md).
+- Add automated BayesC posterior, mixing and resource checks for dense
+  and packed genotypes (#210, #218).
 
 ## v3.3.3 — 2026-12-13
 

@@ -112,6 +112,8 @@ println()
             include(joinpath(@__DIR__, "unit", "test_genotype_csv_quoting.jl"))
         end
 
+        include(joinpath(@__DIR__, "unit", "test_hybrid_annotations.jl"))
+
         @testset "Annotated BayesC" begin
             include(joinpath(@__DIR__, "unit", "test_annotated_bayesc.jl"))
         end
