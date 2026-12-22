@@ -72,7 +72,8 @@ function finalize_marker_annotation_setup!(genotypei::Genotypes)
     elseif genotypei.method == "BayesR"
         if genotypei.ntraits == 1
             genotypei.annotations = bayesr_single_trait_annotations(
-                genotypei.annotations.design_matrix, genotypei.annotation_start_pi)
+                genotypei.annotations.design_matrix, genotypei.annotation_start_pi;
+                shuffle_annotations=genotypei.annotations.shuffle_annotations)
         else
             initialize_bayesr_mt_annotations!(genotypei)
         end
@@ -96,7 +97,7 @@ function initialize_bayesc_single_trait_annotations!(genotypei::Genotypes)
     end
 
     design_matrix = genotypei.annotations.design_matrix
-    genotypei.annotations = MarkerAnnotations(design_matrix)
+    genotypei.annotations = MarkerAnnotations(design_matrix; shuffle_annotations=genotypei.annotations.shuffle_annotations)
     initialize_bayesc_single_trait_annotation_coefficients!(genotypei.annotations, start_pi)
     genotypei.π = start_pi
     return nothing
@@ -140,6 +141,7 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
     rebuild_bayesc_mt_tree_priors!(initial_pi, intercepts)
     genotypei.annotations = MarkerAnnotations(
         design_matrix;
+        shuffle_annotations=genotypei.annotations.shuffle_annotations,
         nsteps=3,
         nclasses=4,
         coefficients=coeffs,
@@ -161,6 +163,7 @@ function initialize_bayesr_mt_annotations!(genotypei::Genotypes)
     coeffs = zeros(Float64, size(design_matrix, 2), 7)
     genotypei.annotations = MarkerAnnotations(
         design_matrix;
+        shuffle_annotations=genotypei.annotations.shuffle_annotations,
         nsteps=7,
         nclasses=length(ANNOTATED_BAYESR_MT_STATES),
         coefficients=coeffs,
@@ -260,6 +263,6 @@ function initialize_bayesc_single_trait_annotation_coefficients!(ann::MarkerAnno
     start_inclusion = clamp(mean(1 .- Float64.(start_pi)), eps(Float64), 1 - eps(Float64))
     ann.coefficients .= 0.0
     ann.coefficients[1] = quantile(Normal(), start_inclusion)
-    ann.mu .= ann.design_matrix * ann.coefficients
+    fill!(ann.mu, ann.coefficients[1])
     return nothing
 end

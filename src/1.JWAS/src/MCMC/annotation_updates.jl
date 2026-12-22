@@ -1,3 +1,5 @@
+include("annotation_coordinates.jl")
+
 function has_marker_annotations(Mi)
     return Mi.annotations !== false
 end
@@ -67,14 +69,16 @@ the intercept has a flat prior, while annotation slopes are shrunken by
 `ann.variance`.
 """
 function gibbs_update_bayesc_binary_annotation_coefficients!(ann)
-    latent_residual = ann.liability .- ann.mu
+    latent_residual = resize!(ann.work.residual, length(ann.mu))
+    latent_residual .= ann.liability .- ann.mu
     gibbs_update_binary_probit_annotation_coefficients!(
         ann.coefficients,
         ann.design_matrix,
         latent_residual,
         ann.variance,
+        ann.order, ann.shuffle_annotations, nothing, ann.work,
     )
-    ann.mu .= ann.design_matrix * ann.coefficients
+    annotation_predict!(ann.mu, ann.design_matrix, ann.coefficients, ann.work)
     return nothing
 end
 
@@ -98,8 +102,13 @@ Then each coefficient is updated by a standard scalar Gibbs step:
 function gibbs_update_binary_probit_annotation_coefficients!(coeffs::AbstractVector,
                                                              X::AbstractMatrix,
                                                              latent_residual::AbstractVector,
-                                                             coef_prior_var::Real)
-    nobs = size(X, 1)
+                                                             coef_prior_var::Real,
+                                                             order=2:size(X, 2),
+                                                             shuffle_annotations=false,
+                                                             active=nothing,
+                                                             work=AnnotationWorkspace())
+    nobs = length(latent_residual)
+    nobs == 0 && return nothing
 
     old_sample = coeffs[1]
     rhs = sum(latent_residual) + nobs * old_sample
@@ -108,17 +117,8 @@ function gibbs_update_binary_probit_annotation_coefficients!(coeffs::AbstractVec
     coeffs[1] = randn() * sqrt(inv_lhs) + ahat
     latent_residual .+= old_sample - coeffs[1]
 
-    if size(X, 2) > 1
-        for k in 2:size(X, 2)
-            old_sample = coeffs[k]
-            xk = view(X, :, k)
-            anno_diag = dot(xk, xk)
-            inv_lhs = 1.0 / (anno_diag + 1.0 / coef_prior_var)
-            ahat = inv_lhs * (dot(xk, latent_residual) + anno_diag * old_sample)
-            coeffs[k] = randn() * sqrt(inv_lhs) + ahat
-            latent_residual .+= xk .* (old_sample - coeffs[k])
-        end
-    end
+    shuffle_annotations && shuffle!(order)
+    annotation_slopes!(coeffs, X, latent_residual, coef_prior_var, order, active, work)
     return nothing
 end
 
@@ -178,16 +178,14 @@ end
 
 function update_bayesc_binary_priors!(Mi)
     ann = Mi.annotations
-    update_bayesc_binary_bounds!(Mi)
+    # The liability sampler also sets the truncation bounds.
     sample_bayesc_binary_liabilities!(Mi)
     gibbs_update_bayesc_binary_annotation_coefficients!(ann)
     sample_bayesc_binary_annotation_effect_variance!(ann)
-    pi_values = clamp.(1 .- cdf.(Normal(), ann.mu), eps(Float64), 1 - eps(Float64))
-    if Mi.π isa AbstractVector && length(Mi.π) == length(pi_values)
-        Mi.π .= pi_values
-    else
-        Mi.π = copy(pi_values)
+    if !(Mi.π isa AbstractVector && length(Mi.π) == length(ann.mu))
+        Mi.π = similar(ann.mu)
     end
+    Mi.π .= clamp.(1 .- cdf.(Normal(), ann.mu), eps(Float64), 1 - eps(Float64))
     return nothing
 end
 
@@ -203,11 +201,11 @@ Build the three nested BayesR step-up indicators:
 and the corresponding active subsets used by the conditional probit updates.
 """
 function bayesr_nested_step_indicators(delta::AbstractVector{<:Integer})
-    z1 = Int.(delta .> 1)
-    z2 = Int.(delta .> 2)
-    z3 = Int.(delta .> 3)
+    z1 = delta .> 1
+    z2 = delta .> 2
+    z3 = delta .> 3
     active = (
-        collect(eachindex(delta)),
+        eachindex(delta),
         findall(!iszero, z1),
         findall(!iszero, z2),
     )
@@ -223,22 +221,22 @@ function bayesr_mt_step_indicators(deltaArray::AbstractVector)
     shared = active1 .& active2
     singleton = xor.(active1, active2)
 
-    z1 = Int.(any_active)
-    z2 = Int.(shared)
-    z3 = Int.(active1 .& singleton)
-    z4 = Int.(c1 .>= 3)
-    z5 = Int.(c1 .== 4)
-    z6 = Int.(c2 .>= 3)
-    z7 = Int.(c2 .== 4)
+    z1 = any_active
+    z2 = shared
+    z3 = active1 .& singleton
+    z4 = c1 .>= 3
+    z5 = c1 .== 4
+    z6 = c2 .>= 3
+    z7 = c2 .== 4
 
     active = (
-        collect(eachindex(c1)),
+        eachindex(c1),
         findall(any_active),
         findall(singleton),
         findall(active1),
-        findall(c1 .>= 3),
+        findall(z4),
         findall(active2),
-        findall(c2 .>= 3),
+        findall(z6),
     )
     return (z1, z2, z3, z4, z5, z6, z7), active
 end
@@ -259,13 +257,20 @@ the 4-class per-marker prior as
 This helper updates one binary probit submodel that contributes to `p_step`.
 """
 function sample_nested_annotation_probit_step!(ann, step::Integer, response::AbstractVector{<:Integer}, active::AbstractVector{<:Integer})
+    # A direct caller can supply freshly changed coefficients.
+    annotation_predict!(view(ann.mu, :, step), ann.design_matrix, view(ann.coefficients, :, step), ann.work)
+    return _sample_nested_annotation_probit_step!(ann, step, response, active)
+end
+
+# Production models initialize mu with the starting predictor. Each completed
+# update refreshes it for every marker, including currently inactive rows.
+function _sample_nested_annotation_probit_step!(ann, step, response, active)
     coeffs = view(ann.coefficients, :, step)
-    ann.mu[:, step] .= ann.design_matrix * coeffs
     ann.lower_bound[:, step] .= -Inf
     ann.upper_bound[:, step] .= Inf
     isempty(active) && return nothing
 
-    X = ann.design_matrix[active, :]
+    X = ann.design_matrix
     mu_active = view(ann.mu, active, step)
     liability_active = view(ann.liability, active, step)
     lower_active = view(ann.lower_bound, active, step)
@@ -281,59 +286,60 @@ function sample_nested_annotation_probit_step!(ann, step::Integer, response::Abs
         latent_sd=1.0,
     )
 
-    latent_residual = liability_active .- mu_active
-    gibbs_update_binary_probit_annotation_coefficients!(coeffs, X, latent_residual, ann.variance[step])
+    latent_residual = resize!(ann.work.residual, length(active))
+    latent_residual .= liability_active .- mu_active
+    subset = active isa Base.OneTo && length(active) == size(X, 1) ? nothing : active
+    gibbs_update_binary_probit_annotation_coefficients!(
+        coeffs, X, latent_residual, ann.variance[step],
+        ann.order, ann.shuffle_annotations, subset, ann.work,
+    )
 
     if size(X, 2) > 1
         sample_annotation_effect_variance!(ann.variance, step, coeffs)
     end
 
-    ann.mu[:, step] .= ann.design_matrix * coeffs
+    annotation_predict!(view(ann.mu, :, step), X, coeffs, ann.work)
     return nothing
 end
 
-function rebuild_bayesr_nested_priors!(ann)
-    probs = clamp.(cdf.(Normal(), ann.mu), eps(Float64), 1 - eps(Float64))
-    ann.snp_pi[:, 1] .= 1 .- probs[:, 1]
-    ann.snp_pi[:, 2] .= probs[:, 1] .* (1 .- probs[:, 2])
-    ann.snp_pi[:, 3] .= probs[:, 1] .* probs[:, 2] .* (1 .- probs[:, 3])
-    ann.snp_pi[:, 4] .= probs[:, 1] .* probs[:, 2] .* probs[:, 3]
+@inline annotation_probability(x) = clamp(cdf(Normal(), x), eps(Float64), 1 - eps(Float64))
+
+rebuild_bayesr_nested_priors!(ann) = rebuild_bayesr_nested_priors!(ann.snp_pi, ann.mu)
+
+function rebuild_bayesr_nested_priors!(snp_pi, mu)
+    for i in axes(mu, 1)
+        p1, p2, p3 = ntuple(k -> annotation_probability(mu[i, k]), 3)
+        snp_pi[i, 1] = 1 - p1
+        snp_pi[i, 2] = p1 * (1 - p2)
+        snp_pi[i, 3] = p1 * p2 * (1 - p3)
+        snp_pi[i, 4] = p1 * p2 * p3
+    end
     return nothing
 end
 
-function rebuild_bayesr_mt_priors!(ann)
-    probs = clamp.(cdf.(Normal(), ann.mu), eps(Float64), 1 - eps(Float64))
+rebuild_bayesr_mt_priors!(ann) = rebuild_bayesr_mt_priors!(ann.snp_pi, ann.mu)
 
-    p1 = probs[:, 1]
-    p2 = probs[:, 2]
-    p3 = probs[:, 3]
-
-    pattern00 = 1 .- p1
-    pattern11 = p1 .* p2
-    pattern10 = p1 .* (1 .- p2) .* p3
-    pattern01 = p1 .* (1 .- p2) .* (1 .- p3)
-
-    q11 = probs[:, 4]
-    q12 = probs[:, 5]
-    q21 = probs[:, 6]
-    q22 = probs[:, 7]
-
-    mag1 = hcat(1 .- q11, q11 .* (1 .- q12), q11 .* q12)
-    mag2 = hcat(1 .- q21, q21 .* (1 .- q22), q21 .* q22)
-
-    ann.snp_pi[:, :] .= 0.0
-    ann.snp_pi[:, annotated_bayesr_mt_state_index([1, 1])] .= pattern00
-
-    for k in 2:4
-        ann.snp_pi[:, annotated_bayesr_mt_state_index([k, 1])] .= pattern10 .* mag1[:, k - 1]
-        ann.snp_pi[:, annotated_bayesr_mt_state_index([1, k])] .= pattern01 .* mag2[:, k - 1]
+function rebuild_bayesr_mt_priors!(snp_pi, mu)
+    # Reconstruct one row at a time. The seven probit probabilities and
+    # both magnitude distributions then fit in fixed-size tuples.
+    for i in axes(mu, 1)
+        p1, p2, p3, q11, q12, q21, q22 = ntuple(k -> annotation_probability(mu[i, k]), 7)
+        pattern11 = p1 * p2
+        pattern10 = p1 * (1 - p2) * p3
+        pattern01 = p1 * (1 - p2) * (1 - p3)
+        mag1 = (1.0, 1 - q11, q11 * (1 - q12), q11 * q12)
+        mag2 = (1.0, 1 - q21, q21 * (1 - q22), q21 * q22)
+        total = 0.0
+        for (j, (k, l)) in enumerate(ANNOTATED_BAYESR_MT_STATES)
+            pattern = k == 1 ? (l == 1 ? 1 - p1 : pattern01) : (l == 1 ? pattern10 : pattern11)
+            prob = pattern * mag1[k] * mag2[l]
+            snp_pi[i, j] = prob
+            total += prob
+        end
+        for j in axes(snp_pi, 2)
+            snp_pi[i, j] /= total
+        end
     end
-    for k in 2:4, l in 2:4
-        ann.snp_pi[:, annotated_bayesr_mt_state_index([k, l])] .= pattern11 .* mag1[:, k - 1] .* mag2[:, l - 1]
-    end
-
-    row_sums = sum(ann.snp_pi, dims=2)
-    ann.snp_pi[:, :] ./= row_sums
     return nothing
 end
 
@@ -353,11 +359,11 @@ function bayesc_mt_tree_step_indicators(deltaArray::AbstractVector)
         end
     end
 
-    z1 = Int.(states .!= 1)
-    z2 = Int.(states .== 4)
-    z3 = Int.(states .== 2)
+    z1 = states .!= 1
+    z2 = states .== 4
+    z3 = states .== 2
     active = (
-        collect(eachindex(states)),
+        eachindex(states),
         findall(!iszero, z1),
         findall(s -> s == 2 || s == 3, states),
     )
@@ -367,14 +373,13 @@ end
 rebuild_bayesc_mt_tree_priors!(ann) = rebuild_bayesc_mt_tree_priors!(ann.snp_pi, ann.mu)
 
 function rebuild_bayesc_mt_tree_priors!(snp_pi, mu)
-    probs = clamp.(cdf.(Normal(), mu), eps(Float64), 1 - eps(Float64))
-    p1 = view(probs, :, 1)
-    p2 = view(probs, :, 2)
-    p3 = view(probs, :, 3)
-    snp_pi[:, 1] .= 1 .- p1
-    snp_pi[:, 2] .= p1 .* (1 .- p2) .* p3
-    snp_pi[:, 3] .= p1 .* (1 .- p2) .* (1 .- p3)
-    snp_pi[:, 4] .= p1 .* p2
+    for i in axes(mu, 1)
+        p1, p2, p3 = ntuple(k -> annotation_probability(mu[i, k]), 3)
+        snp_pi[i, 1] = 1 - p1
+        snp_pi[i, 2] = p1 * (1 - p2) * p3
+        snp_pi[i, 3] = p1 * (1 - p2) * (1 - p3)
+        snp_pi[i, 4] = p1 * p2
+    end
     return nothing
 end
 
@@ -404,7 +409,7 @@ function update_marker_annotation_priors!(Mi)
     if Mi.method == "BayesR" && Mi.ntraits == 2
         responses, active_sets = bayesr_mt_step_indicators(Mi.δ)
         for step in 1:ann.nsteps
-            sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
+            _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
         rebuild_bayesr_mt_priors!(ann)
         mean_pi = vec(mean(ann.snp_pi, dims=1))
@@ -420,7 +425,7 @@ function update_marker_annotation_priors!(Mi)
         delta = Int.(Mi.δ[1])
         responses, active_sets = bayesr_nested_step_indicators(delta)
         for step in 1:ann.nsteps
-            sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
+            _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
         rebuild_bayesr_nested_priors!(ann)
         mean_pi = vec(mean(ann.snp_pi, dims=1))
@@ -435,7 +440,7 @@ function update_marker_annotation_priors!(Mi)
     if Mi.method == "BayesC" && Mi.ntraits == 2
         responses, active_sets = bayesc_mt_tree_step_indicators(Mi.δ)
         for step in 1:ann.nsteps
-            sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
+            _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
         rebuild_bayesc_mt_tree_priors!(ann)
         refresh_bayesc_mt_joint_pi_summary!(Mi)

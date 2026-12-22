@@ -178,12 +178,15 @@ mutable struct MarkerAnnotations
     thresholds
     lower_bound
     upper_bound
-    lhs
-    nsteps
-    nclasses
+    shuffle_annotations::Bool
+    order::Vector{Int}
+    work::AnnotationWorkspace
+    nsteps::Int
+    nclasses::Int
     snp_pi
 
     function MarkerAnnotations(design_matrix::AbstractMatrix;
+                               shuffle_annotations::Bool=false,
                                variance::Real=1.0,
                                nsteps::Integer=1,
                                nclasses::Integer=2,
@@ -191,7 +194,7 @@ mutable struct MarkerAnnotations
                                snp_pi=nothing)
         # get_genotypes has already assembled the design with an intercept.
         # It is read-only across chains, unlike the latent variables below.
-        matrix = convert(Matrix{Float64}, design_matrix)
+        matrix = design_matrix isa HybridAnnotationDesign ? design_matrix : convert(Matrix{Float64}, design_matrix)
         nrows, ncols = size(matrix)
         coeffs = coefficients === nothing ? (nsteps == 1 ? zeros(Float64, ncols) : zeros(Float64, ncols, nsteps)) : coefficients
         mean_coeffs, mean_coeffs2 = _posterior_moments(coeffs)
@@ -212,7 +215,9 @@ mutable struct MarkerAnnotations
             thresholds,
             lower,
             upper,
-            matrix' * matrix,
+            shuffle_annotations,
+            collect(2:ncols),
+            AnnotationWorkspace(),
             nsteps,
             nclasses,
             class_priors)

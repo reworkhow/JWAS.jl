@@ -66,26 +66,13 @@ function validate_annotations_input(annotations, nmarkers::Integer, method)
     if size(annotations, 1) != nmarkers
         error("annotations rows ($(size(annotations, 1))) must match the number of raw markers ($nmarkers).")
     end
-    return Matrix{Float64}(annotations)
+    return annotations
 end
 
-function validate_annotation_design(annotations::AbstractMatrix)
-    ncols = size(annotations, 2)
-    if ncols == 0
-        return nothing
-    end
-
-    constant_cols = findall(j -> length(unique(view(annotations, :, j))) == 1, 1:ncols)
-    if !isempty(constant_cols)
-        error("annotations contain constant column(s) $(collect(constant_cols)). Remove constant columns because JWAS automatically adds an intercept.")
-    end
-
-    design_matrix = hcat(ones(Float64, size(annotations, 1)), annotations)
-    if rank(design_matrix) != size(design_matrix, 2)
-        error("annotations are collinear after adding the intercept. Remove duplicate or perfectly collinear annotation columns.")
-    end
-    return nothing
-end
+# A dense row view costs only the index vector. Preserve CSC indexing for
+# sparse inputs so subsequent feature scans can skip implicit zeros.
+retained_annotations(A, rows) = view(A, rows, :)
+retained_annotations(A::SparseMatrixCSC, rows) = A[rows, :]
 
 function bayesr_annotation_probabilities(π::AbstractVector{<:Real})
     length(π) == 4 || error("BayesR Pi must have length 4.")
@@ -124,29 +111,29 @@ function annotation_starting_pi(annotation_matrix, method, Pi, nmarkers::Integer
     return fill(Float64(Pi), nmarkers)
 end
 
-function build_marker_annotations(annotations, method, Pi)
+function build_marker_annotations(annotations, method, Pi; annotation_storage=:auto, shuffle_annotations=false)
     if annotations === false
         return false
     end
     validate_annotation_design(annotations)
-    design_matrix = hcat(ones(Float64, size(annotations, 1)), annotations)
+    design_matrix = annotation_storage === :auto ? HybridAnnotationDesign(annotations) : dense_annotation_design(annotations)
     if method == "BayesR"
         # BayesR knows its ordered four-class annotation structure at genotype
         # loading time, so its nested annotation state can be allocated here.
-        return bayesr_single_trait_annotations(design_matrix, Pi)
+        return bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations)
     end
     # BayesC annotations intentionally stay generic here. Single-trait BayesC
     # uses a binary annotation model, while multi-trait BayesC must defer
     # its nested joint-state setup until build_model knows ntraits.
-    return MarkerAnnotations(design_matrix)
+    return MarkerAnnotations(design_matrix; shuffle_annotations)
 end
 
-function bayesr_single_trait_annotations(design_matrix, Pi)
+function bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations=false)
     π = bayesr_default_pi(Pi)
     bayesr_annotation_probabilities(π)
     coeffs = zeros(Float64, size(design_matrix, 2), 3)
     snp_pi = repeat(reshape(π, 1, :), size(design_matrix, 1), 1)
-    return MarkerAnnotations(design_matrix; nsteps=3, nclasses=4, coefficients=coeffs, snp_pi)
+    return MarkerAnnotations(design_matrix; shuffle_annotations, nsteps=3, nclasses=4, coefficients=coeffs, snp_pi)
 end
 
 function normalize_annotation_estimatePi(annotation_matrix, estimatePi, method)
@@ -171,7 +158,7 @@ end
                   quality_control=true, MAF = 0.01, missing_value = 9.0,
                   ## others:
                   center=true,starting_value=false,
-                  annotations=false,
+                  annotations=false, annotation_storage=:auto, shuffle_annotations=false,
                   copy_genotypes=(method != "BayesC"),
                   storage=:dense)
 * Get marker informtion from a genotype file/matrix. This file needs to be column-wise sorted by marker positions.
@@ -220,6 +207,11 @@ O3,0,0,2,1,1
 * `annotations` enables annotation-aware BayesC/BayesR. Supply a numeric matrix with one row per raw marker; JWAS prepends an intercept column internally after marker QC/filtering.
   `get_genotypes` validates and stores this raw annotation information. If a method's annotation prior depends on the eventual number of traits
   (for example annotated multi-trait BayesC), JWAS finalizes that method-specific internal state later in `build_model()`.
+* `annotation_storage=:auto` stores binary annotations as indices, numeric columns with at most 25%
+  nonzeros as sparse values, and the rest as dense Float64 columns. Use `:dense` for an explicit
+  Float64 design including the intercept. This setting is independent of genotype `storage`.
+* `shuffle_annotations=false` keeps input order. With `true`, each nonempty probit regression
+  samples the intercept first and randomly permutes the slopes. Output stays in input order.
 * For unconstrained multi-trait BayesC, sampler `:I` is the default and changes one trait's inclusion
   indicator at a time. It requires that the states with positive probability be reachable from one another
   by such changes. Use `:auto` to select sampler `:II` when this condition fails, or `:II` to always
@@ -249,9 +241,13 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
                        ## others:
                        center = true, starting_value = false,
                        annotations = false,
+                       annotation_storage::Symbol = :auto,
+                       shuffle_annotations::Bool = false,
                        multi_trait_sampler::Symbol = :I,
                        copy_genotypes::Bool = method != "BayesC",
                        storage::Symbol = :dense)
+    annotation_storage in (:auto, :dense) ||
+        throw(ArgumentError("annotation_storage must be :auto or :dense."))
     if G !== false
         dimension = G isa AbstractMatrix ? size(G, 1) : 0
         G = checked_covariance(G, dimension, G_is_marker_variance ? "Marker G" : "Genomic G")
@@ -281,8 +277,8 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
             error("Annotated storage=:stream requires a backend prepared with the current prepare_streaming_genotypes; rebuild the backend to include raw-marker mapping metadata.")
         end
         annotation_matrix = validate_annotations_input(annotations, backend.nMarkersAll, method)
-        if annotation_matrix !== false
-            annotation_matrix = annotation_matrix[backend.selected_marker_indices, :]
+        if annotation_matrix !== false && backend.selected_marker_indices != axes(annotation_matrix, 1)
+            annotation_matrix = retained_annotations(annotation_matrix, backend.selected_marker_indices)
         end
         estimatePi = normalize_annotation_estimatePi(annotation_matrix, estimatePi, method)
         if center != backend.centered
@@ -305,7 +301,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         genotypes.estimatePi = estimatePi
         genotypes.π          = annotation_starting_pi(annotation_matrix, method, Pi, backend.nMarkers)
         genotypes.annotation_start_pi = annotation_matrix === false ? false : copy_pi_input(genotypes.π)
-        genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π)
+        genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π; annotation_storage, shuffle_annotations)
         genotypes.multi_trait_sampler = multi_trait_sampler
 
         println("Genotype informatin:")
@@ -422,8 +418,8 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
          end
          p         = p[:,select]
          markerID  = markerID[select]
-         if annotation_matrix !== false
-             annotation_matrix = annotation_matrix[select, :]
+         if annotation_matrix !== false && !all(select)
+             annotation_matrix = retained_annotations(annotation_matrix, findall(select))
          end
          printstyled("$(sum(1 .- select)) loci which are fixed or have minor allele frequency < $MAF are removed.\n",bold=true)
     end
@@ -458,7 +454,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     genotypes.estimatePi = estimatePi
     genotypes.π          = annotation_starting_pi(annotation_matrix, method, Pi, nMarkers)
     genotypes.annotation_start_pi = annotation_matrix === false ? false : copy_pi_input(genotypes.π)
-    genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π)
+    genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π; annotation_storage, shuffle_annotations)
     genotypes.multi_trait_sampler = multi_trait_sampler
 
     println("Genotype informatin:")
