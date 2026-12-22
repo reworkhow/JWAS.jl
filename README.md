@@ -27,6 +27,12 @@ julia --project=. --startup-file=no test/runtests.jl
 
 Git ignores the local manifest. When switching Julia minor versions, move any existing `Manifest.toml` aside and run `Pkg.instantiate()` again so Julia resolves dependencies from `Project.toml`.
 
+The [extended tests](test/extended/README.md) check BayesC against an exact
+posterior and measure mixing, elapsed time, memory and disk usage. They run
+weekly and during release preparation. To start one manually, open
+[Extended tests](https://github.com/reworkhow/JWAS.jl/actions/workflows/extended-tests.yml)
+and select **Run workflow**.
+
 ### Structure of JWAS
 
 ```mermaid

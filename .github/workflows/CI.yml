@@ -46,23 +46,13 @@ jobs:
             Pkg.instantiate()
           '
       
-      - name: Run unit tests
-        run: julia --project=. --code-coverage=user test/runtests.jl
-      
-      - name: Run integration tests
-        if: matrix.os == 'ubuntu-latest' && matrix.version == '1'
-        run: |
-          export RUN_INTEGRATION_TESTS=true
-          timeout 600 julia --project=. test/runtests.jl
-        continue-on-error: true
-      
-      - name: Run long tests
-        if: matrix.os == 'ubuntu-latest' && matrix.version == '1'
-        run: |
-          export RUN_LONG_TESTS=true
-          timeout 1800 julia --project=. test/runtests.jl
-        continue-on-error: true
-      
+      # The integration-enabled runner already executes every unit test.
+      - name: Run regular tests
+        timeout-minutes: 30
+        env:
+          RUN_INTEGRATION_TESTS: ${{ matrix.os == 'ubuntu-latest' && matrix.version == '1' && 'true' || 'false' }}
+        run: julia --project=. --startup-file=no --code-coverage=user test/runtests.jl
+
       - name: Process coverage
         uses: julia-actions/julia-processcoverage@v1
         if: matrix.os == 'ubuntu-latest' && matrix.version == '1'
