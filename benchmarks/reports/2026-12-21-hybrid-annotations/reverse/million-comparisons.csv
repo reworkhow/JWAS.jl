@@ -1,0 +1,4 @@
+markers,mode,method,traits,design,seed,trait,effect_max_abs,effect_rmse,effect_cor,sd_max_abs,pip_max_abs,pip_mae,class_max_abs,coefficient_max_abs,coefficient_sd_max_abs
+1000000,auto,BayesC,1,mixed,1711,y1,0.0,0.0,1.0,0.0,0.0,0.0,,2.2898349882893854e-16,1.3530843112619095e-16
+1000000,auto,BayesC,1,mixed,1712,y1,0.0,0.0,1.0,0.0,0.0,0.0,,2.5153490401663703e-16,1.465841337200402e-16
+1000000,auto,BayesC,1,mixed,1713,y1,0.0,0.0,1.0,0.0,0.0,0.0,,2.2898349882893854e-16,1.2836953722228372e-16
