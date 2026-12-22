@@ -9,7 +9,8 @@
 const GAUSSIAN_BLOCK_METHODS = ("BayesL", "RR-BLUP")
 const PACKED_MARKER_METHODS = ("BayesA", "BayesB", "BayesC", "BayesR", GAUSSIAN_BLOCK_METHODS...)
 
-uses_dense_block_views(method) = method == "BayesC" || method in GAUSSIAN_BLOCK_METHODS
+uses_dense_block_views(Mi) = Mi.method == "BayesC" || Mi.method in GAUSSIAN_BLOCK_METHODS ||
+                              (Mi.method == "BayesR" && Mi.ntraits == 2)
 
 function errors_args(mme)
     if mme.mmePos != 1

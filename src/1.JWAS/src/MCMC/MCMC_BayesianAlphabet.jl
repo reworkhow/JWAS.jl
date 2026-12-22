@@ -47,7 +47,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 Mi.mpRinvm = Mi.stream_backend.xpRinvx
                 Mi.MArray = Mi.MRinvArray = Mi.MpRinvM = false
             else
-                use_views = Mi.method == "BayesC" || (fast_blocks !== false && uses_dense_block_views(Mi.method))
+                use_views = Mi.method == "BayesC" || (fast_blocks !== false && uses_dense_block_views(Mi))
                 mGibbs    = GibbsMats(Mi.genotypes,invweights;fast_blocks=mme.MCMCinfo.fast_blocks,use_views)
                 Mi.mArray,Mi.mRinvArray,Mi.mpRinvm  = mGibbs.xArray,mGibbs.xRinvArray,mGibbs.xpRinvx
                 if fast_blocks != false
@@ -233,8 +233,11 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                     end
                 elseif Mi.method == "BayesR"
                     if is_multi_trait
-                        fast_blocks == false || error("Annotated multi-trait BayesR v1 supports fast_blocks=false only.")
-                        MTBayesR!(Mi, wArray, mme.R.val)
+                        if fast_blocks === false
+                            MTBayesR!(Mi, wArray, mme.R.val)
+                        else
+                            MTBayesR_block!(Mi, wArray, mme.R.val, invweights, mme.MCMCinfo.independent_blocks)
+                        end
                     elseif Mi.storage_mode === :stream
                         packed_bayesr_sweep!(packed_workspace, Mi, ycorr, mme.R.val, iter, burnin)
                     elseif fast_blocks == false

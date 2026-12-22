@@ -62,7 +62,10 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
 - Single-trait annotated BayesC and BayesR use the corresponding dense or packed machinery with marker-specific priors.
 - In multi-trait BayesA/B/C with unconstrained marker covariance (`Mi.G.constraint == false`), JWAS calls `MTBayesABC_block!` and honors `multi_trait_sampler=:I`, `:II`, or `:auto`.
 - Dense annotated 2-trait BayesC uses the same multi-trait block sampler choices.
-- If `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
+- Dense [two-trait annotated BayesR](annotated_bayesr.md#Two-trait-fast-blocks) uses
+  `MTBayesR_block!` with unconstrained marker covariance. Both sequential and
+  independent blocks use the SNP-specific 16-state prior.
+- In multi-trait BayesA/B/C with `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
 
 ## Single-Trait BayesC Example: Without Blocks
 
@@ -239,8 +242,8 @@ Under the original BayesR3 convention, most blocks have `s_i = b`, while the fin
 
 Current JWAS repeat policies depend on the marker sampler:
 
-- BayesA, BayesB, BayesC, BayesL, and RR-BLUP use `r_i = s_i`.
-- BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward.
+- BayesA, BayesB, BayesC, BayesL, RR-BLUP and two-trait annotated BayesR use `r_i = s_i`.
+- Single-trait BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward.
 
 With fixed-size partitioning, full blocks have `s_i = b`, while a final short block has a smaller repeat count under the JWAS BayesC policy and under the post-burn-in JWAS BayesR policy. Explicit unequal starts can likewise produce different repeat counts among blocks. These scheduling differences do not stop JWAS from using the generalized BayesR3 block strategy: the block RHS, Gram-matrix update, and block-exit residual reconciliation remain the shared computational pattern.
 
@@ -399,16 +402,16 @@ So for unit weights, block mode remains dominated by `X`, with `XpRinvX` as the 
    - too large: `XpRinvX` memory and precompute cost rise (`~P*b` memory and `~NPb` setup trend)
 2. Effective chain length:
    - with `fast_blocks=true` or numeric `fast_blocks=<block_size>`, current implementation rescales outer iterations by the nominal block size `b`
-   - BayesC uses `r_i = s_i`; BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward
+   - BayesC and two-trait BayesR use `r_i = s_i` throughout. Single-trait BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward.
    - with explicit `fast_blocks=[...]`, one outer iteration is a full sweep over the supplied block starts and `chain_length` is not rescaled
    - compare runs by effective updates, not only outer-iteration count
 3. Final short block behavior:
-   - a final short block has realized size `s_i < b`; it follows the same method-specific repeat rule: BayesC uses `r_i = s_i`, while BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward
+   - a final short block uses its actual width `s_i < b` in the same method-specific repeat rule
 4. Independent blocks:
    - exact only when off-block weighted genotype crossproducts vanish
    - otherwise it is an explicit approximation for speed and parallelism
 5. Multi-trait block path specifics:
-   - sampler I, sampler II, and `:auto` are supported for unconstrained covariance mode
+   - BayesC supports sampler I, sampler II and `:auto` for unconstrained covariance. Two-trait BayesR draws each trait's class conditional on the other.
    - extra temporaries (e.g., trait-wise old-alpha handling) can become noticeable at larger trait counts
 6. Numerical reproducibility:
    - mathematically equivalent refactors (e.g., in-place BLAS updates) can change floating-point roundoff

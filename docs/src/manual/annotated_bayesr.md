@@ -4,10 +4,12 @@ Annotated BayesR lets marker annotations change the full four-class mixture prio
 It is the individual-level JWAS analogue of the `sbayesrc.R` summary-statistics sampler.
 Single-trait `method="BayesR"` works with dense or packed storage. With packed
 storage, CPU and Metal both support ordinary sweeps and sequential fast blocks.
+For two traits, use dense genotypes with an unconstrained marker covariance.
+See [Two-trait fast blocks](#Two-trait-fast-blocks) for the two block schedules.
 
 ## Method Overview
 
-Standard BayesR uses one shared class-probability vector:
+For a single trait, standard BayesR uses one shared class-probability vector:
 
 ```math
 \pi = (\pi_1, \pi_2, \pi_3, \pi_4)
@@ -62,7 +64,7 @@ The sequential structure is in the annotation model that generates `pi_j`, not i
 
 ## Initialization
 
-Annotated BayesR starts from the same default prior as standard BayesR:
+Single-trait annotated BayesR starts from the same default prior as standard BayesR:
 
 ```math
 \pi = (0.95, 0.03, 0.015, 0.005)
@@ -331,7 +333,7 @@ given current marker classes delta_j:
   - single-trait dense `method="BayesR"` with `fast_blocks != false` and `independent_blocks=false`
   - single-trait dense `method="BayesR"` with `fast_blocks != false` and `independent_blocks=true`
   - single-trait packed `method="BayesR"` with ordinary sweeps or sequential fast blocks
-  - dense two-trait annotated BayesR with `constraint=false` and `fast_blocks=false`
+  - dense two-trait annotated BayesR with `constraint=false`, using ordinary sweeps, sequential blocks or independent blocks
 - Pass annotations through `get_genotypes(...; annotations=...)`.
 - `annotations` must be a numeric matrix with one row per marker in the raw genotype input.
 - JWAS applies the same marker QC/filtering mask to `annotations` as it applies to genotypes.
@@ -344,17 +346,53 @@ Current v1 exclusions:
 - independent blocks for packed storage
 - random regression models (`RRM`)
 
-`fast_blocks` is supported for single-trait annotated BayesR. The block sampler uses
-the same marker-specific priors, including the annotation-induced class
-probabilities `pi_j`, as the dense sampler, but it uses a sequential blocked
-Gibbs transition schedule rather than the dense marker-by-marker schedule.
-Explicit block starts such as `fast_blocks=[1, 501, 975]` are also supported.
-With the default `independent_blocks=false`, this is the exact sequential
-blocked schedule for the implemented annotated BayesR model. With dense storage, set
-`independent_blocks=true` only when you intentionally want the frozen-residual
-independent-block approximation for block-level thread parallelism. See the
-[BayesR3 Block Strategy](block_bayesc.md) for the shared block-sampler
-interpretation.
+## Two-trait fast blocks
+
+Each SNP has four possible classes per trait and 16 possible class pairs.
+JWAS starts with equal probability for each pair. Seven annotation steps update
+the SNP-specific probabilities once per outer pass. Within each SNP update,
+JWAS draws the class and latent effect for trait one, then conditions trait two
+on those draws. Only the realized effects change the residuals.
+
+Choose a schedule with `runMCMC`.
+
+- **Ordinary sweeps** (`fast_blocks=false`, the default) visit each marker once
+  per pass.
+- **Sequential blocks** (`fast_blocks=8`, for example) update both trait
+  residuals before starting the next block. This preserves the Gibbs target.
+- **Independent blocks** (add `independent_blocks=true`) process blocks on Julia
+  threads using the same two residual vectors at the start of the sweep. JWAS
+  merges their changes in block order. This is an approximation when weighted
+  genotype cross-products between blocks are nonzero. Check sensitivity to block
+  boundaries if nearby SNPs are correlated.
+
+As in multi-trait BayesC, a block of `s` SNPs receives `s` passes over those
+SNPs, including during burn-in. This also applies to a shorter last block.
+Single-trait BayesR uses just one visit per SNP during burn-in.
+
+For example, with at least nine markers after QC and two phenotype columns named
+`y1` and `y2`, fit sequential blocks of eight SNPs as follows. Supply one row
+of `annotations` per raw marker.
+
+```julia
+geno = get_genotypes("genotypes.txt", [0.3 0.07; 0.07 0.3];
+                     method="BayesR", separator=',', annotations=annotations)
+model = build_model("y1 = intercept + geno\ny2 = intercept + geno",
+                    [1.0 0.3; 0.3 1.0])
+output = runMCMC(model, phenotypes; fast_blocks=8, independent_blocks=false,
+                 chain_length=4096, burnin=128, output_samples_frequency=1)
+```
+
+This gives 512 outer passes and 384 retained draws. Numeric widths and
+`fast_blocks=true` divide `chain_length` by the chosen width, rounding down.
+Explicit starts such as `fast_blocks=[1, 4, 9]` take `chain_length` directly as
+the number of outer passes. Both `burnin` and `output_samples_frequency` count
+outer passes.
+
+With multiple genotype terms, JWAS uses the same block starts for every term.
+For automatic or numeric widths, each panel must yield the same number of blocks.
+If the panels differ in size, you can supply explicit starts that are valid for
+all panels. See [BayesR3 Block Strategy](block_bayesc.md) for details.
 
 ## Dense Example
 
@@ -394,14 +432,17 @@ output = runMCMC(
 
 ## Dense Block Example
 
+The single-trait model above can also use sequential blocks of two SNPs.
+
 ```julia
+model = build_model("y1 = intercept + genotypes", 1.0)
 output = runMCMC(
     model,
     phenotypes;
     chain_length=2000,
-    burnin=500,
+    burnin=100,
     output_samples_frequency=10,
-    fast_blocks=true,
+    fast_blocks=2,
     outputEBV=false,
     output_heritability=false,
 )
@@ -432,7 +473,11 @@ with columns:
 - `Estimate`
 - `SD`
 
-The `Step` labels are:
+For two traits, the seven steps describe activity, sharing, which trait is
+active in a singleton, and two magnitude decisions per trait. The `pi_` table
+contains 16 joint class probabilities.
+
+The single-trait `Step` labels are:
 
 - `step1_zero_vs_nonzero`
 - `step2_small_vs_larger`
@@ -444,8 +489,7 @@ They describe how annotations change the current conditional prior class probabi
 ## Practical Notes
 
 - Standard BayesR is unchanged when no `annotations` are provided.
-- Annotated BayesR starts from the supplied four-class `Pi` vector, then learns marker-specific class probabilities from the data and annotations.
-- The starting `Pi` must make all three conditional probit splits nondegenerate.
+- Single-trait annotated BayesR starts from the supplied four-class `Pi` vector, then learns marker-specific class probabilities from the data and annotations. Its starting `Pi` must make all three conditional probit splits nondegenerate.
 - Annotation rows are defined on the raw marker order, not the post-QC marker order.
 - If QC drops markers, JWAS drops the corresponding annotation rows before adding the intercept column.
 - Posterior PIP is still read from the marker-effects output as `Model_Frequency = Pr(delta_j > 1 | data)`.

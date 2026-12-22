@@ -118,6 +118,7 @@ println()
 
         @testset "Annotated BayesR" begin
             include(joinpath(@__DIR__, "unit", "test_annotated_bayesr.jl"))
+            include(joinpath(@__DIR__, "unit", "test_mt_bayesr_blocks.jl"))
         end
 
         @testset "set_random (Random Effects)" begin
