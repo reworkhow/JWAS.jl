@@ -562,6 +562,50 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
     end
 end
 
+# If genomic G = D .* marker G, the genomic correlation is the marker
+# correlation times D[i,j] / sqrt(D[i,i] * D[j,j]). A common sum(2pq)
+# cancels in this ratio. The subsequent full covariance check is still
+# needed because valid pairwise correlations do not guarantee a PD matrix.
+function check_marker_correlation(M::Genotypes, D, i, j)
+    G = M.genetic_variance.val
+    iszero(G[i, j]) && return nothing
+    # Take square roots separately to avoid overflowing the variance product.
+    scale(x, y) = x == y ? x : sqrt(x) * sqrt(y)
+    limit = D[i, j] / scale(D[i, i], D[j, j])
+    requested = G[i, j] / scale(G[i, i], G[j, j])
+    # A singular boundary can move several ulps when we sum SNP weights.
+    # Keep this tolerance relative so narrow feasible intervals stay usable.
+    at_boundary = isapprox(abs(requested), limit; rtol=8 * eps(Float64))
+    abs(requested) < limit && !at_boundary && return nothing
+
+    names = M.trait_names
+    traits = names isa AbstractVector && length(names) >= j ?
+        "$(names[i]) and $(names[j])" : "$i and $j"
+    # Keep narrow intervals and differences close to the boundary visible.
+    precise = limit < 1e-4 || abs(abs(requested) - limit) < 1e-4
+    fmt(x) = precise ? @sprintf("%.12g", x) : @sprintf("%.4f", x)
+    note = M.estimatePi ?
+        "This restriction applies to prior initialization. When Pi is estimated, the starting interval does not cap posterior genetic correlations." :
+        "This interval depends on the fixed mixture probabilities."
+    throw(ArgumentError("""
+        Incompatible genetic covariance matrix and starting mixture probabilities for multi-trait $(M.method).
+
+          Traits                         $traits
+          Provided genetic correlation   $(fmt(requested))
+          Allowable genetic correlation  -$(fmt(limit)) < r < $(fmt(limit))
+          Implied marker correlation     $(fmt(requested / limit))
+
+        Marker G for $(M.name) is not positive definite with the supplied genetic covariance and starting Pi.
+
+        Possible solutions
+          1. Omit G to use default genetic variance estimates and zero initial genetic covariance.
+          2. Provide a genetic covariance matrix with a correlation inside the allowable range.
+          3. Specify different starting mixture probabilities (Pi) compatible with the genetic covariance.
+          4. Supply a marker-effect covariance matrix directly using G_is_marker_variance=true.
+
+        $note"""))
+end
+
 function genetic2marker(M::Genotypes, Pi::AbstractDict)
     target = M.genetic_variance.val
     ntraits = size(target, 1)
@@ -591,6 +635,9 @@ function genetic2marker(M::Genotypes, Pi::AbstractDict)
             # This covariance is unidentified. Initialize it at zero without constraining later draws.
             continue
         end
+        if M.method == "BayesC" && M.ntraits == ntraits
+            check_marker_correlation(M, inclusion, i, j)
+        end
         marker[i, j] = marker[j, i] = target[i, j] / (M.sum2pq * inclusion[i, j])
     end
     M.G.val = marker
@@ -607,6 +654,7 @@ function genetic2marker(M::Genotypes, snp_pi::AbstractMatrix{<:Real})
         denom[2, 2] = sum(twopq .* (Float64.(snp_pi[:, 3]) .+ Float64.(snp_pi[:, 4])))
         denom[1, 2] = denom[2, 1] = sum(twopq .* Float64.(snp_pi[:, 4]))
         all(denom .> 0) || error("Annotated multi-trait BayesC implied covariance denominator must be positive.")
+        check_marker_correlation(M, denom, 1, 2)
         M.G.val = M.genetic_variance.val ./ denom
         return nothing
     end
@@ -628,12 +676,21 @@ function genetic2marker(M::Genotypes, snp_pi::AbstractMatrix{<:Real})
             denom[1, 2] += sum(twopq .* probs .* scale1 .* scale2)
         end
         denom[2, 1] = denom[1, 2]
-        all(denom .> 0) || error("Annotated multi-trait BayesR implied covariance denominator must be positive.")
-        M.G.val = M.genetic_variance.val ./ denom
-        return nothing
+        return set_bayesr_marker_covariance!(M, denom)
     end
 
     error("Matrix-valued Pi is supported here only for annotated 2-trait BayesC/BayesR.")
+end
+
+function set_bayesr_marker_covariance!(M::Genotypes, denom)
+    all(denom .> 0) || error(
+        "Multi-trait BayesR implied covariance denominator must be positive. " *
+        "Deriving marker covariance requires positive starting Pi mass on class pairs active " *
+        "in both traits at polymorphic markers. Supply compatible Pi or provide a marker-effect " *
+        "covariance matrix directly using G_is_marker_variance=true.")
+    check_marker_correlation(M, denom, 1, 2)
+    M.G.val = M.genetic_variance.val ./ denom
+    return nothing
 end
 
 function genetic2marker(M::Genotypes,π::Float64)
@@ -654,9 +711,7 @@ function genetic2marker(M::Genotypes, π::AbstractVector{<:Real})
             end
             denom[2, 1] = denom[1, 2]
             denom .*= M.sum2pq
-            all(denom .> 0) || error("Multi-trait BayesR implied covariance denominator must be positive.")
-            M.G.val = M.genetic_variance.val ./ denom
-            return nothing
+            return set_bayesr_marker_covariance!(M, denom)
         end
         length(π) == length(BAYESR_GAMMA) || error("BayesR Pi must have length 4.")
         denom = M.sum2pq * sum(BAYESR_GAMMA .* π)
