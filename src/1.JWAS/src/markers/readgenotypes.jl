@@ -125,13 +125,17 @@ function build_marker_annotations(annotations, method, Pi; annotation_storage=:a
     validate_annotation_design(annotations)
     design_matrix = annotation_storage === :auto ? HybridAnnotationDesign(annotations) : dense_annotation_design(annotations)
     if method == "BayesR"
-        # BayesR knows its ordered four-class annotation structure at genotype
-        # loading time, so its nested annotation state can be allocated here.
-        return bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations)
+        if (Pi isa Real && iszero(Pi)) || (Pi isa AbstractVector && length(Pi) == 4)
+            return bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations)
+        end
+        Pi isa AbstractVector && length(Pi) == length(ANNOTATED_BAYESR_MT_STATES) ||
+            throw(ArgumentError("Annotated BayesR Pi must be a vector of length 4 for one trait or 16 for two traits."))
+        all(p -> p isa Real && isfinite(p) && 0 <= p <= 1, Pi) ||
+            throw(ArgumentError("Two-trait annotated BayesR Pi probabilities must be finite and in [0, 1]."))
+        isapprox(sum(Float64, Pi), 1.0; atol=1e-8) ||
+            throw(ArgumentError("Two-trait annotated BayesR Pi probabilities must sum to one."))
     end
-    # BayesC annotations intentionally stay generic here. Single-trait BayesC
-    # uses a binary annotation model, while multi-trait BayesC must defer
-    # its nested joint-state setup until build_model knows ntraits.
+    # Defer the joint probability matrix until build_model knows the trait count.
     return MarkerAnnotations(design_matrix; shuffle_annotations)
 end
 
@@ -202,9 +206,15 @@ O3,0,0,2,1,1
   Single-trait BayesR defaults to `[0.95, 0.03, 0.015, 0.005]` in order of
   increasing effect variance. Two-trait BayesR splits the nonzero probability
   on each trait over small, medium and large classes in proportions 0.6, 0.3, 0.1.
-  Without annotations it accepts a joint 16-element vector, ordered as (1,1),
+  With or without annotations it accepts a joint 16-element vector, ordered as (1,1),
   (2:4,1), (1,2:4), then (i,j) for i in 2:4 and j in 2:4 with j varying fastest.
   Class 1 denotes a zero effect. Use dense genotypes for two-trait BayesR.
+  Annotated two-trait BayesR uses the supplied probabilities directly for
+  covariance conversion and the first marker sweep. The seven probit intercepts
+  use the joint inclusion patterns and each trait's marginal class probabilities.
+  Subsequent sweeps use the fitted annotation model, which need not reproduce
+  every dependence in the supplied class pairs. A four-element vector is
+  specific to one trait and leaves the two-trait annotated default in place.
   For unannotated BayesC or BayesR, set
   `estimatePi=false` to fix the supplied probabilities. With `estimatePi=true` (the default), declared
   states with zero starting probability can acquire positive probability.

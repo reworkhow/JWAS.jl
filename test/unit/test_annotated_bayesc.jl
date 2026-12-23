@@ -345,7 +345,7 @@ end
         geno.annotations.mu[1] = 0.3
 
         Random.seed!(20260309)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
         actual_liability = copy(geno.annotations.liability)
         actual_coefficients = copy(geno.annotations.coefficients)
         actual_mu = copy(geno.annotations.mu)
@@ -392,7 +392,7 @@ end
         geno.annotations.mu .= geno.annotations.design_matrix * geno.annotations.coefficients
 
         Random.seed!(20260610)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
         actual_liability = copy(geno.annotations.liability)
         actual_coefficients = copy(geno.annotations.coefficients)
         actual_variance = geno.annotations.variance
@@ -443,7 +443,7 @@ end
         geno.annotations = JWAS.MarkerAnnotations(reshape([1.0], 1, 1); variance=0.25)
 
         Random.seed!(20260611)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
 
         @test geno.annotations.variance == 0.25
     end
@@ -557,7 +557,7 @@ end
             @test all(row -> isapprox(row, expected; atol=1e-14), eachrow(ann.snp_pi))
             @test JWAS.annotated_bayesc_mt_row_from_dict(term.π) == ann.snp_pi[1, :]
             initial = copy(ann.snp_pi)
-            JWAS.rebuild_bayesc_mt_tree_priors!(ann)
+            JWAS.rebuild_bayesc_mt_tree_probabilities!(ann)
             @test initial == ann.snp_pi
             @test isnothing(multitrait_bayesc_annotation_error(model, phenotypes_mt; fast_blocks=blocks))
             @test all(isfinite, ann.coefficients)
@@ -596,6 +596,11 @@ end
         @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([-0.1, 0.01, 0.05, 1.04])
         @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([0.1, 0.2, 0.3, 0.5])
         @test_throws r"sum to one" build_joint_prior(Dict([0, 0] => 0.4, [1, 1] => 0.5))
+        for (state, missing_trait) in (([0, 1], 1), ([1, 0], 2))
+            pi = Dict([0, 0] => 0.5, state => 0.5)
+            @test_throws "trait $missing_trait = 0.0" build_joint_prior(pi)
+            @test pi == Dict([0, 0] => 0.5, state => 0.5)
+        end
     end
 
     @testset "stores explicit multi-trait sampler selection on annotated BayesC genotypes" begin
@@ -798,7 +803,12 @@ end
         end
 
         @test err isa ErrorException
-        @test occursin("shared state 11", sprint(showerror, err))
+        message = sprint(showerror, err)
+        @test occursin("shared state 11 = 0.0", message)
+        @test occursin("trait 1 = 0.35", message)
+        @test occursin("trait 2 = 0.2", message)
+        @test occursin("Omit Pi", message)
+        @test occursin("sum to one", message)
     end
 
     @testset "rebuilds annotated BayesC state when the same genotype object is reused across trait counts" begin

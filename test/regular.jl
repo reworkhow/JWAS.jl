@@ -122,6 +122,7 @@ println()
 
         @testset "Annotated BayesR" begin
             include(joinpath(@__DIR__, "unit", "test_annotated_bayesr.jl"))
+            include(joinpath(@__DIR__, "unit", "test_annotated_bayesr_starts.jl"))
             include(joinpath(@__DIR__, "unit", "test_mt_bayesr_blocks.jl"))
         end
 
@@ -151,6 +152,7 @@ println()
                 include(joinpath(@__DIR__, "unit", "test_binary_marker_metal.jl"))
             end
             include(joinpath(@__DIR__, "unit", "test_variance_prior_validation.jl"))
+            include(joinpath(@__DIR__, "unit", "test_marker_covariance_diagnostics.jl"))
             include(joinpath(@__DIR__, "unit", "test_zero_coinclusion.jl"))
             include(joinpath(@__DIR__, "unit", "test_starting_values.jl"))
             include(joinpath(@__DIR__, "unit", "test_random_term_variance_flags.jl"))

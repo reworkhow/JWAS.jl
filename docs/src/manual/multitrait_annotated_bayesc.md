@@ -43,7 +43,7 @@ During MCMC, JWAS alternates between:
 1. sampling the multi-trait BayesC marker states and marker effects using the current marker-level joint prior
 2. constructing the three binary tree responses from the current joint marker states
 3. sampling latent liabilities and annotation coefficients for the three probit steps
-4. rebuilding the full marker-level joint prior matrix for the next marker sweep
+4. rebuilding each marker's four joint probabilities for the next sweep
 
 JWAS uses the standard probit identification convention for these annotation
 submodels:
@@ -104,7 +104,14 @@ When you supply a joint `Pi` dictionary, `build_model` checks these conditions.
 - Trait 2 has positive startup mass in `{01, 11}`.
 - The shared state `11` has positive startup mass.
 
-For example, `[1, 0] => 0.6` assigns a 60% starting probability to a SNP
+For example, `(0.90, 0.05, 0.05, 0.00)` in `00, 10, 01, 11` order gives
+both traits positive inclusion probabilities but fails the shared-state
+check. Omit `Pi` to use the defaults or assign positive probability to
+`[1, 1]` and reduce other entries so the total stays one. This check applies
+even if you supply [marker covariance](bayesc_bayesr_comparison.md#Marker-covariance)
+directly.
+
+The entry `[1, 0] => 0.6` assigns a 60% starting probability to a SNP
 affecting only trait 1. A fractional label such as `[0.6, 0]` raises an error.
 JWAS accepts integer and floating-point indicators in any dictionary order.
 The following keys identify the four states.

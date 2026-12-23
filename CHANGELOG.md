@@ -2,12 +2,12 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v3.5.0 — 2026-12-23
 
 - Fit two-trait BayesR without annotations using dense genotypes and
-  `constraint=false`. JWAS estimates one 16-state mixture across markers
-  or holds it fixed with `estimatePi=false`. Ordinary sweeps, sequential fast
-  blocks and approximate independent blocks are available.
+  `constraint=false` (#224). JWAS estimates one 16-state mixture across
+  markers or holds it fixed with `estimatePi=false`. Ordinary sweeps,
+  sequential fast blocks and approximate independent blocks are available.
 - Start BayesC and BayesR at 5% inclusion per trait when `Pi` is omitted,
   with or without annotations. In joint models, a marker included for one
   trait has a 75% starting probability of inclusion for any other trait.
@@ -16,9 +16,21 @@ All notable changes to this project are documented in this file.
   conditional probability. Single-trait BayesR keeps its four-class mixture.
   Two-trait BayesR now uses that mixture for each trait in place of uniform
   probabilities over the 16 pairs.
-- Starting `Pi` still enters the conversion from genomic covariance to the
-  marker covariance prior. Check this prior when repeating an older analysis
-  with the new defaults.
+- Accept a custom 16-state `Pi` in annotated two-trait BayesR (#168).
+  The first sweep uses the supplied probabilities. Later sweeps use
+  marker-specific probabilities from the seven probits.
+- Explain which starting probabilities fail the inclusion checks in
+  annotated two-trait BayesC (#170). For incompatible genomic covariance
+  and starting `Pi`, report the affected traits, allowable genetic correlation
+  and implied marker correlation in BayesC and BayesR (#173).
+- Rename internal annotation functions to distinguish sampling the model
+  from rebuilding marker probabilities (#174). The public API is unchanged
+  by these renames.
+
+**Repeating an older analysis** — Starting `Pi` enters the conversion from
+genomic covariance to the marker covariance prior. Check this prior when
+using the new defaults. The [BayesC and BayesR guide](docs/src/manual/bayesc_bayesr_comparison.md#marker-covariance)
+explains the correlation limits.
 
 ## v3.4.0 — 2026-12-21
 

@@ -92,8 +92,8 @@ follows that sweep.
 
 Without annotations, [two-trait BayesR](bayesc_bayesr_comparison.md#Two-trait-BayesR)
 uses one joint probability vector across markers. For an annotated fit,
-pass `annotations` and omit `Pi`. Both fits start from the same default
-probabilities for the 16 pairs.
+pass `annotations`. If you omit `Pi`, both fits start from the same
+probabilities for the 16 class pairs.
 
 Each trait has the same four marginal probabilities as in the single-trait
 default. The first three probits use the starting probabilities from
@@ -114,9 +114,53 @@ are approximately `(-1.5341, 0.2533, 0, -0.2533, -0.6745, -0.2533, -0.6745)`.
 The last four steps use the two magnitude splits from the table above
 for trait 1, then trait 2.
 
+### Custom two-trait probabilities
+
+Supply 16 finite, nonnegative probabilities that sum to one in
+[JWAS class-pair order](bayesc_bayesr_comparison.md#Two-trait-BayesR).
+JWAS checks the sum in `Float64` with an absolute tolerance of `1e-8`.
+If rounding in a `Float32` vector causes this check to fail, convert it
+with `Pi0 = Float64.(Pi0)` and normalize it with `Pi0 ./= sum(Pi0)`.
+
+For backward compatibility, supplying a valid four-entry single-trait
+`Pi` in an annotated two-trait fit triggers a warning and JWAS uses
+the default joint probabilities.
+A single-trait fit rejects a 16-entry vector.
+
+In this example, `A` contains one row per marker. The starting probabilities
+are 90% for neither trait, 2% for trait 1 only, 3% for trait 2 only and
+5% for both.
+
+```julia
+Pi0 = [
+    0.900,                # (1,1)
+    0.012, 0.006, 0.002,  # (2,1), (3,1), (4,1)
+    0.018, 0.009, 0.003,  # (1,2), (1,3), (1,4)
+    0.020, 0.006, 0.002,  # (2,2), (2,3), (2,4)
+    0.005, 0.009, 0.001,  # (3,2), (3,3), (3,4)
+    0.002, 0.001, 0.004,  # (4,2), (4,3), (4,4)
+]
+geno = get_genotypes("genotypes.csv"; method="BayesR", annotations=A, Pi=Pi0)
+model = build_model("y1 = intercept + geno; y2 = intercept + geno")
+```
+
+JWAS uses the supplied vector directly for the first marker sweep and
+when [deriving marker covariance](bayesc_bayesr_comparison.md#Marker-covariance).
+The first three probits start from the four inclusion totals. Here the
+conditional probabilities are `(0.10, 0.50, 0.40)`. For the two magnitude
+splits per trait, JWAS sums over all classes of the other trait. A split
+with a zero denominator uses its default conditional probability. JWAS
+bounds the probabilities used to calculate intercepts so they stay finite.
+
+Seven probits cannot represent every 16-state distribution. After the
+first sweep, JWAS updates the annotation model and rebuilds marker-specific
+probabilities. For a shared marker, the model multiplies the two traits'
+magnitude probabilities conditional on its annotations and inclusion.
+Custom dependence between the two magnitudes need not persist.
+
 ## Sampler Order
 
-For each MCMC iteration, JWAS runs annotated BayesR in this order:
+Each single-trait MCMC iteration proceeds in this order.
 
 1. update location parameters and `yCorr`
 2. sample BayesR marker classes and marker effects using the current marker-specific `pi_j`

@@ -94,12 +94,12 @@ In that step, `sigmaSq` is the shared **marker-effect variance** scale, while
 
 ## Sampler Order
 
-| Method | Marker update | Mixture-prior update | Variance updates |
+| Method | Marker update | Mixture probability update | Variance updates |
 | :-- | :-- | :-- | :-- |
 | `BayesC` | Sample binary inclusion `δ_j` and marker effect for each marker. | Sample one shared exclusion probability `π` from the current number of included markers. | Update marker-effect variance `G`, then update residual variance. |
 | `BayesR` | Sample one four-way class assignment `δ_j` and then the corresponding marker effect for each marker. | Sample one shared four-class vector `π` from the current class counts. | Update shared BayesR `sigmaSq`, then update residual variance. |
 | `Annotated_BayesC` | Run the ordinary BayesC marker sweep using the current marker-level `π_j`. | After the marker sweep, sample annotation liabilities and annotation coefficients, then rewrite the full marker-level exclusion vector `π_j`. | Update BayesC marker-effect variance `G`, then update residual variance. |
-| `Annotated_BayesR` | Run the ordinary BayesR marker sweep using the current marker-level four-class prior matrix `snp_pi`. | After the marker sweep, construct `z1 = 1(δ > 1)`, `z2 = 1(δ > 2)`, `z3 = 1(δ > 3)`, fit the three annotation submodels, then rebuild the full marker-level four-class prior matrix `snp_pi`. | Update shared BayesR `sigmaSq`, then update residual variance. |
+| `Annotated_BayesR` | Run the ordinary BayesR marker sweep using the current class probabilities in `snp_pi`. | Construct `z1 = 1(δ > 1)`, `z2 = 1(δ > 2)`, `z3 = 1(δ > 3)`, update the three annotation submodels, then rebuild each marker's four class probabilities in `snp_pi`. | Update shared BayesR `sigmaSq`, then update residual variance. |
 
 ## Key Distinctions
 
@@ -155,17 +155,30 @@ probability 0.75. The remaining probability goes to a component that excludes
 every trait. This gives the same marginal and pairwise probabilities for any
 number of traits.
 
-When JWAS derives marker covariance from genomic `G`, the result must be
-positive definite. With the default two-trait probabilities, the absolute
-genetic correlation in `G` must be below 0.75 for BayesC and approximately
-0.3582 for BayesR. The limits apply with and without annotations. They
-depend on the starting probabilities and, for BayesR, the class scales.
-If you omit `G`, JWAS starts the genetic covariance at zero. You can
-also supply marker covariance directly with `G_is_marker_variance=true`.
-
 See [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md) for the
 three inclusion steps and [Annotated BayesR](annotated_bayesr.md) for the
 additional magnitude steps.
+
+### Marker covariance
+
+When JWAS derives marker covariance from genomic `G`, the result must be
+positive definite. For two traits, the allowable genetic correlation depends
+on the starting `Pi` and, in BayesR, the class variance multipliers. With
+the defaults, the absolute correlation must be below 0.75 for BayesC and
+approximately 0.3582 for BayesR, with or without annotations. These limits
+apply at initialization. When JWAS estimates `Pi`, the posterior genetic
+correlation can fall outside the initial range.
+
+For example, a genetic correlation of 0.50 with the default BayesR mixture
+would require a marker correlation of about 1.40. JWAS reports the trait
+pair, the allowable range and the implied marker correlation. Choose
+the remedy that matches the prior information you have.
+
+- Omit `G` to use phenotype-based variance estimates and zero initial genetic covariance.
+- Supply a genomic `G` and starting `Pi` that give a valid marker covariance.
+- Supply a **marker-effect covariance matrix** directly with
+  `G_is_marker_variance=true`. This flag changes how JWAS interprets `G`.
+  It does not convert a genomic covariance matrix.
 
 ## Two-trait BayesR
 
@@ -195,24 +208,24 @@ trait 1 first in each pair.
 | 11–13 | (3,2), (3,3), (3,4) |
 | 14–16 | (4,2), (4,3), (4,4) |
 
-To override the unannotated default, pass a 16-element probability vector
-as `Pi` in this order. For example, `Pi=fill(1.0 / 16, 16)` starts all
-pairs at equal probability. Values must be finite, nonnegative and sum to
-one. With fixed `Pi`, the sampler changes one trait's class at a time, so
-every pair with positive probability must be reachable from every other
-such pair through positive-probability steps. If only (1,1) and (2,2) have mass,
-add some mass to (1,2) or (2,1) to connect them. Deriving marker covariance
-from genomic covariance also requires positive probability of inclusion on
-both traits together.
+With or without annotations, pass a 16-element probability vector as `Pi`
+in this order. For example, `Pi=fill(1.0 / 16, 16)` starts all pairs at
+equal probability. Values must be finite, nonnegative and sum to one.
+Deriving marker covariance from genomic covariance requires positive
+probability of inclusion on both traits together.
 
-With `estimatePi=true`, JWAS counts markers in each pair after each sweep
-and draws a shared vector from `Dirichlet(counts .+ 1)`. All 16 pairs can
-gain positive probability, including pairs that started at zero. The
-`pi_geno` table summarizes those draws. To hold the vector fixed, use
-`estimatePi=false`. JWAS then omits the `pi_geno` table.
+**Without annotations**, JWAS counts markers in each pair after each sweep
+and draws a shared vector from `Dirichlet(counts .+ 1)` by default. All 16
+pairs can gain positive probability, including pairs that started at zero.
+The `pi_geno` table summarizes those draws.
 
-To fit [annotated BayesR](annotated_bayesr.md#Two-traits), pass
-`annotations=A` and omit `Pi`. Both fits use the same default starting
-probabilities and [block schedules](annotated_bayesr.md#Two-trait-fast-blocks).
-The annotated fit estimates marker-specific probabilities through seven
-probits and does not accept a custom 16-element vector.
+To hold the unannotated mixture fixed, set `estimatePi=false`. JWAS then
+omits the `pi_geno` table. The sampler changes one trait's class at a time,
+so every pair with positive probability must be reachable from every other
+such pair through positive-probability steps. If only (1,1) and (2,2) have
+mass, add some mass to (1,2) or (2,1) to connect them.
+
+**With annotations**, pass `annotations=A`. JWAS uses the starting vector
+for the first sweep, then estimates marker-specific probabilities through
+seven probits. See the [custom example](annotated_bayesr.md#Custom-two-trait-probabilities)
+and the [block schedules](annotated_bayesr.md#Two-trait-fast-blocks) shared by both fits.

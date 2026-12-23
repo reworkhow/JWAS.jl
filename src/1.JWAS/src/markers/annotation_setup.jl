@@ -88,6 +88,30 @@ function bayesr_mt_default_branches()
     return (patterns..., larger, large, larger, large)
 end
 
+function bayesr_mt_start_branches(row)
+    # The first three splits use the 00, 10, 01, 11 inclusion patterns.
+    # Each magnitude regression pools over all classes of the other trait.
+    patterns = zeros(4)
+    trait1, trait2 = zeros(4), zeros(4)
+    for ((a, b), p) in zip(ANNOTATED_BAYESR_MT_STATES, row)
+        patterns[1 + (a > 1) + 2 * (b > 1)] += p
+        trait1[a] += p
+        trait2[b] += p
+    end
+
+    defaults = bayesr_mt_default_branches()
+    # Only undefined conditional probabilities use their default split.
+    all(iszero, view(patterns, 2:4)) && return (0.0, defaults[2:end]...)
+    function magnitude_splits(mass)
+        larger = mass[3] + mass[4]
+        active = mass[2] + larger
+        return (iszero(active) ? defaults[4] : larger / active,
+                iszero(larger) ? defaults[5] : mass[4] / larger)
+    end
+    return (pattern_branch_probabilities(patterns)..., magnitude_splits(trait1)...,
+            magnitude_splits(trait2)...)
+end
+
 function probit_intercepts(branches)
     return quantile.(Normal(), clamp.(branches, eps(Float64), 1 - eps(Float64)))
 end
@@ -100,7 +124,7 @@ function initial_probit_row(branches, nclasses, rebuild!)
 end
 
 annotated_bayesr_mt_default_row() = initial_probit_row(
-    bayesr_mt_default_branches(), length(ANNOTATED_BAYESR_MT_STATES), rebuild_bayesr_mt_priors!)
+    bayesr_mt_default_branches(), length(ANNOTATED_BAYESR_MT_STATES), rebuild_bayesr_mt_probabilities!)
 
 function nested_marker_annotations(design, branches, row; shuffle_annotations)
     nmarkers, nfeatures = size(design)
@@ -145,6 +169,8 @@ function finalize_marker_annotation_setup!(genotypei::Genotypes)
     elseif genotypei.method == "BayesR"
         if genotypei.ntraits == 1
             genotypei.π = initial_marker_pi("BayesR", 1, genotypei.annotation_start_pi)
+            length(genotypei.π) == 4 || throw(ArgumentError(
+                "Single-trait annotated BayesR requires a length 4 Pi. Use the 16-state Pi with two traits."))
             genotypei.annotations = bayesr_single_trait_annotations(
                 genotypei.annotations.design_matrix, genotypei.π;
                 shuffle_annotations=genotypei.annotations.shuffle_annotations)
@@ -196,7 +222,7 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
         error("Annotated multi-trait BayesC requires Pi=0.0 or a joint Pi dictionary.")
     end
     branches = pattern_branch_probabilities(start_row)
-    row = initial_probit_row(branches, 4, rebuild_bayesc_mt_tree_priors!)
+    row = initial_probit_row(branches, 4, rebuild_bayesc_mt_tree_probabilities!)
     ann = genotypei.annotations
     genotypei.annotations = nested_marker_annotations(
         ann.design_matrix, branches, row; shuffle_annotations=ann.shuffle_annotations)
@@ -207,9 +233,21 @@ end
 function initialize_bayesr_mt_annotations!(genotypei::Genotypes)
     genotypei.ntraits == 2 || error("Annotated multi-trait BayesR currently supports exactly 2 traits.")
     ann = genotypei.annotations
-    genotypei.π = annotated_bayesr_mt_default_row()
+    raw_pi = genotypei.annotation_start_pi
+    if raw_pi isa AbstractVector && length(raw_pi) == length(ANNOTATED_BAYESR_MT_STATES)
+        # A general joint distribution has more degrees of freedom than the
+        # tree. Keep the exact row until the first annotation update.
+        genotypei.π = collect(Float64, raw_pi)
+        branches = bayesr_mt_start_branches(genotypei.π)
+    else
+        if !genotypei.pi_omitted && raw_pi isa AbstractVector
+            @warn "A four-element BayesR Pi applies only to single-trait fits. Using the default two-trait annotated probabilities. Omit Pi or supply a 16-element joint vector."
+        end
+        genotypei.π = annotated_bayesr_mt_default_row()
+        branches = bayesr_mt_default_branches()
+    end
     genotypei.annotations = nested_marker_annotations(
-        ann.design_matrix, bayesr_mt_default_branches(), genotypei.π;
+        ann.design_matrix, branches, genotypei.π;
         shuffle_annotations=ann.shuffle_annotations)
     return nothing
 end
@@ -286,9 +324,11 @@ function validate_bayesc_mt_start_row(start_row::AbstractVector{<:Real})
     trait2_mass = Float64(start_row[3]) + Float64(start_row[4])
     shared_mass = Float64(start_row[4])
 
-    trait1_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in states {10,11} for trait 1.")
-    trait2_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in states {01,11} for trait 2.")
-    shared_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in shared state 11.")
+    if iszero(trait1_mass) || iszero(trait2_mass) || iszero(shared_mass)
+        error("Annotated two-trait BayesC requires positive inclusion probabilities for each trait and the shared state.\n" *
+              "Starting Pi gives trait 1 = $trait1_mass, trait 2 = $trait2_mass, shared state 11 = $shared_mass.\n" *
+              "Omit Pi to use the defaults, or assign positive probability to [1, 1] and adjust the other entries so all probabilities sum to one.")
+    end
     return nothing
 end
 

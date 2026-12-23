@@ -289,28 +289,24 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 # Marker Inclusion Probability
                 ########################################################################
                 if Mi.estimatePi == true
-                    if is_multi_trait
-                        if has_marker_annotations(Mi)
-                            update_marker_annotation_priors!(Mi)
-                        elseif Mi.method == "BayesR"
+                    if has_marker_annotations(Mi)
+                        update_marker_annotation_model!(Mi)
+                    elseif is_multi_trait
+                        if Mi.method == "BayesR"
                             Mi.π = sample_bayesr_joint_pi(Mi.δ)
                         elseif Mi.G.constraint==true
                             Mi.π = [samplePi(sum(Mi.δ[i]), Mi.nMarkers) for i in 1:mme.nModels]
                         else
                             samplePi(Mi.δ,Mi.π) #samplePi(deltaArray,Mi.π,labels)
                         end
+                    elseif Mi.method == "BayesR"
+                        Mi.π .= samplePi(Mi.δ[1], length(Mi.π))
                     else
-                        if has_marker_annotations(Mi)
-                            update_marker_annotation_priors!(Mi)
-                        elseif Mi.method == "BayesR"
-                            Mi.π .= samplePi(Mi.δ[1], length(Mi.π))
+                        pi_sample = samplePi(sum(Mi.δ[1]), Mi.nMarkers)
+                        if Mi.π isa AbstractVector
+                            Mi.π .= pi_sample
                         else
-                            pi_sample = samplePi(sum(Mi.δ[1]), Mi.nMarkers)
-                            if Mi.π isa AbstractVector
-                                Mi.π .= pi_sample
-                            else
-                                Mi.π = pi_sample
-                            end
+                            Mi.π = pi_sample
                         end
                     end
                 end

@@ -176,7 +176,8 @@ function sample_bayesc_binary_liabilities!(Mi)
     return nothing
 end
 
-function update_bayesc_binary_priors!(Mi)
+"""Sample the single-trait BayesC annotation model and refresh each marker's exclusion probability."""
+function update_bayesc_binary_annotation_model!(Mi)
     ann = Mi.annotations
     # The liability sampler also sets the truncation bounds.
     sample_bayesc_binary_liabilities!(Mi)
@@ -244,17 +245,9 @@ end
 """
     sample_nested_annotation_probit_step!(ann, step, response, active)
 
-Sample one conditional BayesR annotation step.
-
-For step-specific conditional probabilities `(p1, p2, p3)`, BayesR reconstructs
-the 4-class per-marker prior as
-
-- `π_{j1} = 1 - p1_j`
-- `π_{j2} = p1_j (1 - p2_j)`
-- `π_{j3} = p1_j p2_j (1 - p3_j)`
-- `π_{j4} = p1_j p2_j p3_j`
-
-This helper updates one binary probit submodel that contributes to `p_step`.
+Sample one binary probit regression for the active SNPs in a nested
+BayesC or BayesR annotation model. The caller rebuilds marker probabilities
+after sampling all steps.
 """
 function sample_nested_annotation_probit_step!(ann, step::Integer, response::AbstractVector{<:Integer}, active::AbstractVector{<:Integer})
     # A direct caller can supply freshly changed coefficients.
@@ -304,9 +297,14 @@ end
 
 @inline annotation_probability(x) = clamp(cdf(Normal(), x), eps(Float64), 1 - eps(Float64))
 
-rebuild_bayesr_nested_priors!(ann) = rebuild_bayesr_nested_priors!(ann.snp_pi, ann.mu)
+"""
+Convert three conditional probit predictors to four BayesR class probabilities
+per SNP. For conditional probabilities `(p1, p2, p3)`, the result is
+`(1-p1, p1*(1-p2), p1*p2*(1-p3), p1*p2*p3)`.
+"""
+rebuild_bayesr_nested_probabilities!(ann) = rebuild_bayesr_nested_probabilities!(ann.snp_pi, ann.mu)
 
-function rebuild_bayesr_nested_priors!(snp_pi, mu)
+function rebuild_bayesr_nested_probabilities!(snp_pi, mu)
     for i in axes(mu, 1)
         p1, p2, p3 = ntuple(k -> annotation_probability(mu[i, k]), 3)
         snp_pi[i, 1] = 1 - p1
@@ -317,9 +315,10 @@ function rebuild_bayesr_nested_priors!(snp_pi, mu)
     return nothing
 end
 
-rebuild_bayesr_mt_priors!(ann) = rebuild_bayesr_mt_priors!(ann.snp_pi, ann.mu)
+"""Convert seven conditional probit predictors to 16 joint BayesR class probabilities per SNP."""
+rebuild_bayesr_mt_probabilities!(ann) = rebuild_bayesr_mt_probabilities!(ann.snp_pi, ann.mu)
 
-function rebuild_bayesr_mt_priors!(snp_pi, mu)
+function rebuild_bayesr_mt_probabilities!(snp_pi, mu)
     # Reconstruct one row at a time. The seven probit probabilities and
     # both magnitude distributions then fit in fixed-size tuples.
     for i in axes(mu, 1)
@@ -370,9 +369,10 @@ function bayesc_mt_tree_step_indicators(deltaArray::AbstractVector)
     return (z1, z2, z3), active
 end
 
-rebuild_bayesc_mt_tree_priors!(ann) = rebuild_bayesc_mt_tree_priors!(ann.snp_pi, ann.mu)
+"""Convert three conditional probit predictors to BayesC probabilities in 00, 10, 01, 11 order."""
+rebuild_bayesc_mt_tree_probabilities!(ann) = rebuild_bayesc_mt_tree_probabilities!(ann.snp_pi, ann.mu)
 
-function rebuild_bayesc_mt_tree_priors!(snp_pi, mu)
+function rebuild_bayesc_mt_tree_probabilities!(snp_pi, mu)
     for i in axes(mu, 1)
         p1, p2, p3 = ntuple(k -> annotation_probability(mu[i, k]), 3)
         snp_pi[i, 1] = 1 - p1
@@ -397,13 +397,21 @@ function refresh_bayesc_mt_joint_pi_summary!(Mi)
     return nothing
 end
 
-function update_marker_annotation_priors!(Mi)
+"""
+    update_marker_annotation_model!(Mi)
+
+Use the sampled marker states to update the annotation liabilities, coefficients
+and slope variances. Refresh the marker probabilities for the next sweep.
+Single-trait BayesC stores exclusion probabilities in `Mi.π`. For the nested
+models `Mi.annotations.snp_pi` holds the probabilities and `Mi.π` their means.
+"""
+function update_marker_annotation_model!(Mi)
     if !has_marker_annotations(Mi)
         return nothing
     end
     ann = Mi.annotations
     if ann.nsteps == 1
-        return update_bayesc_binary_priors!(Mi)
+        return update_bayesc_binary_annotation_model!(Mi)
     end
 
     if Mi.method == "BayesR" && Mi.ntraits == 2
@@ -411,7 +419,7 @@ function update_marker_annotation_priors!(Mi)
         for step in 1:ann.nsteps
             _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
-        rebuild_bayesr_mt_priors!(ann)
+        rebuild_bayesr_mt_probabilities!(ann)
         mean_pi = vec(mean(ann.snp_pi, dims=1))
         if Mi.π isa AbstractVector
             Mi.π .= mean_pi
@@ -427,7 +435,7 @@ function update_marker_annotation_priors!(Mi)
         for step in 1:ann.nsteps
             _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
-        rebuild_bayesr_nested_priors!(ann)
+        rebuild_bayesr_nested_probabilities!(ann)
         mean_pi = vec(mean(ann.snp_pi, dims=1))
         if Mi.π isa AbstractVector
             Mi.π .= mean_pi
@@ -442,7 +450,7 @@ function update_marker_annotation_priors!(Mi)
         for step in 1:ann.nsteps
             _sample_nested_annotation_probit_step!(ann, step, responses[step], active_sets[step])
         end
-        rebuild_bayesc_mt_tree_priors!(ann)
+        rebuild_bayesc_mt_tree_probabilities!(ann)
         refresh_bayesc_mt_joint_pi_summary!(Mi)
         return nothing
     end
