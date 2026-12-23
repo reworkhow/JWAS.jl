@@ -596,6 +596,11 @@ end
         @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([-0.1, 0.01, 0.05, 1.04])
         @test_throws ArgumentError JWAS.validate_bayesc_mt_start_row([0.1, 0.2, 0.3, 0.5])
         @test_throws r"sum to one" build_joint_prior(Dict([0, 0] => 0.4, [1, 1] => 0.5))
+        for (state, missing_trait) in (([0, 1], 1), ([1, 0], 2))
+            pi = Dict([0, 0] => 0.5, state => 0.5)
+            @test_throws "trait $missing_trait = 0.0" build_joint_prior(pi)
+            @test pi == Dict([0, 0] => 0.5, state => 0.5)
+        end
     end
 
     @testset "stores explicit multi-trait sampler selection on annotated BayesC genotypes" begin
@@ -798,7 +803,12 @@ end
         end
 
         @test err isa ErrorException
-        @test occursin("shared state 11", sprint(showerror, err))
+        message = sprint(showerror, err)
+        @test occursin("shared state 11 = 0.0", message)
+        @test occursin("trait 1 = 0.35", message)
+        @test occursin("trait 2 = 0.2", message)
+        @test occursin("Omit Pi", message)
+        @test occursin("sum to one", message)
     end
 
     @testset "rebuilds annotated BayesC state when the same genotype object is reused across trait counts" begin

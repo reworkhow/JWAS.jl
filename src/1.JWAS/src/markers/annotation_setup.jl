@@ -286,9 +286,11 @@ function validate_bayesc_mt_start_row(start_row::AbstractVector{<:Real})
     trait2_mass = Float64(start_row[3]) + Float64(start_row[4])
     shared_mass = Float64(start_row[4])
 
-    trait1_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in states {10,11} for trait 1.")
-    trait2_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in states {01,11} for trait 2.")
-    shared_mass > 0.0 || error("Annotated multi-trait BayesC requires positive startup prior mass in shared state 11.")
+    if iszero(trait1_mass) || iszero(trait2_mass) || iszero(shared_mass)
+        error("Annotated two-trait BayesC requires positive inclusion probabilities for each trait and the shared state.\n" *
+              "Starting Pi gives trait 1 = $trait1_mass, trait 2 = $trait2_mass, shared state 11 = $shared_mass.\n" *
+              "Omit Pi to use the defaults, or assign positive probability to [1, 1] and adjust the other entries so all probabilities sum to one.")
+    end
     return nothing
 end
 
