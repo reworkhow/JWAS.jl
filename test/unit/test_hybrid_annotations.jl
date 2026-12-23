@@ -20,7 +20,7 @@ using Test, JWAS, Random, LinearAlgebra, SparseArrays, DataFrames
 
     function load_annotations(method="BayesC", traits=1; annotations=raw, kwargs...)
         G = traits == 1 ? 0.2 : [0.2 0.03; 0.03 0.25]
-        Pi = method == "BayesR" ? fill(0.25, 4) : traits == 1 ? 0.5 :
+        Pi = method == "BayesR" ? (traits == 1 ? fill(0.25, 4) : nothing) : traits == 1 ? 0.5 :
              Dict([a, b] => 0.25 for a in (0, 1) for b in (0, 1))
         return get_genotypes(calls, G; method, annotations, Pi, copy_genotypes=true,
             double_precision=true, G_is_marker_variance=true, estimate_variance=false, kwargs...)
