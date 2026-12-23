@@ -1,62 +1,52 @@
-# BayesC and BayesR Comparison (Single-Trait)
+# BayesC and BayesR Comparison
 
-This page compares the current **single-trait** JWAS implementations of:
-
-- `BayesC`
-- `BayesR`
-- `Annotated_BayesC`
-- `Annotated_BayesR`
-
-The comparison is organized around:
-
-1. starting values
-2. prior structure
-3. sampler order
+The tables compare single-trait BayesC and BayesR with and without
+annotations. See [Multi-Trait Note](#Multi-Trait-Note) for joint inclusion
+probabilities and [Two-trait BayesR](#Two-trait-BayesR) for a worked example.
 
 ## Starting Values
 
-| Method | Mixture state at iteration 1 | Marker prior at iteration 1 | Annotation state at iteration 1 |
-| :-- | :-- | :-- | :-- |
-| `BayesC` | Marker effects start at `0`. Indicators are binary, `δ_j ∈ {0,1}`. | One shared exclusion probability `π`. In typical JWAS BayesC runs this starts from the supplied scalar `Pi`. | None. |
-| `BayesR` | Marker effects start at `0`. Indicators are four-class, `δ_j ∈ {1,2,3,4}`. The shared BayesR variance factor `sigmaSq` starts either from the supplied marker-effect variance input, or from a genetic-variance-to-`sigmaSq` conversion if the user supplied genetic variance instead. | One shared four-class probability vector `π = (π_1, π_2, π_3, π_4)`. If `Pi=0.0`, JWAS uses the default BayesR start `(0.95, 0.03, 0.015, 0.005)`. | None. |
-| `Annotated_BayesC` | Same binary marker state as BayesC. Marker effects start at `0`. | JWAS expands the supplied BayesC starting `Pi` to a marker-level exclusion vector `π_j`, so all markers start from the same BayesC prior. | Annotation coefficients start at `0`. Annotation linear predictor `μ` starts at `0`. JWAS does not fit the annotation model before the first phenotype-informed marker sweep. |
-| `Annotated_BayesR` | Same four-class marker state as BayesR. Marker effects start at `0`. | JWAS expands the supplied BayesR starting vector `π` to a constant marker-level class-probability matrix `snp_pi`, so all markers start from the same four-class BayesR prior. | Step-specific annotation coefficients start at `0`. Annotation linear predictors `μ` start at `0`. JWAS does not fit the annotation model before the first phenotype-informed marker sweep. |
+Omit `Pi` in `get_genotypes` to start both methods at **5% inclusion per trait**.
+This is the prior probability used in the first marker sweep.
+The number of markers included after sampling depends on the data.
+
+| Method | Default starting `Pi` | Default probit intercepts |
+| --- | --- | --- |
+| BayesC | 0.95 exclusion | — |
+| BayesC with annotations | 0.95 exclusion per marker | −1.6449 |
+| BayesR | (0.95, 0.03, 0.015, 0.005) | — |
+| BayesR with annotations | (0.95, 0.03, 0.015, 0.005) per marker | −1.6449, −0.2533, −0.6745 |
 
 ## Starting Value Sources
 
-This section states whether a starting value is actually used, and if so whether
-it is:
+- **Effects and indicators.** Marker effects default to zero. Supply
+  `starting_value` to override them. With default inputs, BayesC indicators
+  start included and BayesR indicators start in the zero-effect class.
+- **BayesC.** A scalar `Pi` gives the exclusion probability. Set `Pi=0.0`
+  explicitly to start with all markers included. With annotations, the
+  intercept uses the mean inclusion probability across markers.
+- **BayesR.** A four-element `Pi` gives probabilities for zero, small,
+  medium and large effects. Explicit `Pi=0.0` selects the default mixture.
+  The default conditional probabilities are `(0.05, 0.40, 0.25)`.
+- **Annotations.** JWAS sets each probit intercept to the standard normal
+  quantile of its conditional probability. Slopes start at zero. Every
+  initial linear predictor therefore equals its step's intercept.
+- **Variances.** Supply genomic variance `G` in `get_genotypes` and residual
+  variance `R` in `build_model`, or let JWAS estimate their prior means
+  from the phenotypes. JWAS uses the starting `Pi` when deriving the
+  marker-effect variance prior from `G`. Changing the starting probabilities
+  can therefore affect inference even when `estimatePi=true`.
 
-- supplied by the user
-- filled from a JWAS default
-- computed from other supplied quantities
-- not used at all
-
-| State | `BayesC` | `BayesR` | `Annotated_BayesC` | `Annotated_BayesR` |
-| :-- | :-- | :-- | :-- | :-- |
-| Marker effects `α` | If `starting_value` is provided to `get_genotypes`, JWAS uses it. Otherwise marker effects start at `0`. | If `starting_value` is provided to `get_genotypes`, JWAS uses it. Otherwise marker effects start at `0`. | Same rule as `BayesC`: user-supplied `starting_value` if provided, otherwise `0`. | Same rule as `BayesR`: user-supplied `starting_value` if provided, otherwise `0`. |
-| Marker indicators `δ` | No separate user starting value is used. The first sampled `δ` values come from the first BayesC marker sweep. | No separate user starting value is used. The first sampled class labels come from the first BayesR marker sweep. | No separate user starting value is used. The first sampled `δ` values come from the first phenotype-informed annotated BayesC marker sweep. | No separate user starting value is used. The first sampled class labels come from the first phenotype-informed annotated BayesR marker sweep. |
-| Mixture prior `π` | JWAS uses the supplied scalar `Pi`. If no `Pi` is supplied, the default argument is `Pi=0.0`. | JWAS uses the supplied 4-class `Pi`. If `Pi=0.0`, JWAS replaces it with the BayesR default `(0.95, 0.03, 0.015, 0.005)`. | JWAS uses the supplied BayesC `Pi`, then expands it to a marker-level vector `π_j`. If no `Pi` is supplied, the default argument is `Pi=0.0`. | JWAS uses the supplied BayesR `Pi`, then expands it to a constant marker-level matrix `snp_pi`. If `Pi=0.0`, JWAS first replaces it with the BayesR default `(0.95, 0.03, 0.015, 0.005)`. |
-| Annotation coefficients | Not used. | Not used. | Slopes start at zero. The intercept uses the inverse normal quantile of the bounded average inclusion probability. | Coefficients start at zero. |
-| Annotation linear predictor `μ` | Not used. | Not used. | Each marker starts at the probit intercept. | Starts at zero. |
-| Marker-effect variance start | A positive starting value is used. It comes from the supplied genomic variance input `G`, or from a value computed from phenotypes if `G` is omitted. | A positive starting value is used. Two cases exist. If `G_is_marker_variance=true`, JWAS uses the supplied value directly as the BayesR shared marker-effect scale `sigmaSq`. If `G_is_marker_variance=false`, JWAS treats `G` as genetic variance and converts it to `sigmaSq`. | Same as `BayesC`. | Same as `BayesR`. |
-| Marker-effect variance prior scale | Used. Once the starting marker-effect variance mean is available, JWAS computes `G.scale` from it. | Used. Once the starting `sigmaSq` mean is available, JWAS computes `G.scale` from it. | Same as `BayesC`. | Same as `BayesR`. |
-| Residual variance start | A positive starting value is used. It comes from the `R` argument in `build_model`, or from a value computed from phenotypes if `R` is omitted. | Same as `BayesC`. | Same as `BayesC`. | Same as `BayesC`. |
-| Residual variance prior scale | Used. Once the starting residual variance mean is available, JWAS computes `R.scale` from it. | Same as `BayesC`. | Same as `BayesC`. | Same as `BayesC`. |
-
-For the BayesR genetic-variance conversion, JWAS uses the production rule in
-`genetic2marker`:
+For single-trait BayesR, `genetic2marker` uses the following formula.
 
 ```math
 \sigma^2 = \frac{V_g}{\mathrm{sum2pq} \cdot \sum_k \gamma_k \pi_k}
 ```
 
-where:
-
-- `V_g` is the **genetic variance**, not the marker-effect variance
+- `V_g` is the genetic variance
 - `sum2pq = \sum_j 2 p_j (1-p_j)` for the current marker set
 - `gamma_k` are the BayesR class variance multipliers
-- `pi_k` are the current BayesR class probabilities
+- `pi_k` are the starting BayesR class probabilities
 
 If the user instead supplies marker-effect variance directly by setting
 `G_is_marker_variance=true`, JWAS skips this conversion and uses that supplied
@@ -153,13 +143,76 @@ marker-effect MCMC sample files.
 
 ## Multi-Trait Note
 
-The table below is still focused on the single-trait implementations. JWAS now also supports a dense 2-trait annotated BayesC path. Its main differences are:
+Joint BayesC and two-trait BayesR start with 5% inclusion per trait. For any
+pair, the starting probability of inclusion for one trait given inclusion
+for the other is 75%. This gives `(0.9375, 0.0125, 0.0125, 0.0375)` for the
+patterns `(00, 10, 01, 11)`. Independent-trait fits use the marginal
+probabilities only.
 
-- startup `Pi` is a joint 4-state prior over `00`, `10`, `01`, and `11`
-- annotations are parameterized through a 3-step tree:
-  - `00` vs active
-  - `11` vs singleton
-  - `10` vs `01`
-- the marker sampler still uses the existing multi-trait BayesC sweep; only the prior term becomes marker-specific
+For three or more traits, unannotated joint BayesC assigns probability
+`0.05 / 0.75` to a component where each trait is included independently with
+probability 0.75. The remaining probability goes to a component that excludes
+every trait. This gives the same marginal and pairwise probabilities for any
+number of traits.
 
-See [Annotated BayesC](annotated_bayesc.md) for the full 2-trait description.
+When JWAS derives marker covariance from genomic `G`, the result must be
+positive definite. With the default two-trait probabilities, the absolute
+genetic correlation in `G` must be below 0.75 for BayesC and approximately
+0.3582 for BayesR. The limits apply with and without annotations. They
+depend on the starting probabilities and, for BayesR, the class scales.
+If you omit `G`, JWAS starts the genetic covariance at zero. You can
+also supply marker covariance directly with `G_is_marker_variance=true`.
+
+See [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md) for the
+three inclusion steps and [Annotated BayesR](annotated_bayesr.md) for the
+additional magnitude steps.
+
+## Two-trait BayesR
+
+Use dense genotypes and an unconstrained marker covariance
+(`storage=:dense`, `constraint=false`). The following fits a single
+mixture across markers for phenotype columns `y1` and `y2`.
+
+```julia
+using JWAS
+
+geno = get_genotypes("genotypes.csv"; method="BayesR")
+model = build_model("y1 = intercept + geno; y2 = intercept + geno")
+output = runMCMC(model, phenotypes; chain_length=5000, burnin=1000)
+output["pi_geno"]
+```
+
+Each trait has four classes numbered 1 through 4 for zero, small, medium
+and large effects. The 16 joint probabilities follow this order, with
+trait 1 first in each pair.
+
+| Entries | Class pairs |
+| --- | --- |
+| 1 | (1,1) |
+| 2–4 | (2,1), (3,1), (4,1) |
+| 5–7 | (1,2), (1,3), (1,4) |
+| 8–10 | (2,2), (2,3), (2,4) |
+| 11–13 | (3,2), (3,3), (3,4) |
+| 14–16 | (4,2), (4,3), (4,4) |
+
+To override the unannotated default, pass a 16-element probability vector
+as `Pi` in this order. For example, `Pi=fill(1.0 / 16, 16)` starts all
+pairs at equal probability. Values must be finite, nonnegative and sum to
+one. With fixed `Pi`, the sampler changes one trait's class at a time, so
+every pair with positive probability must be reachable from every other
+such pair through positive-probability steps. If only (1,1) and (2,2) have mass,
+add some mass to (1,2) or (2,1) to connect them. Deriving marker covariance
+from genomic covariance also requires positive probability of inclusion on
+both traits together.
+
+With `estimatePi=true`, JWAS counts markers in each pair after each sweep
+and draws a shared vector from `Dirichlet(counts .+ 1)`. All 16 pairs can
+gain positive probability, including pairs that started at zero. The
+`pi_geno` table summarizes those draws. To hold the vector fixed, use
+`estimatePi=false`. JWAS then omits the `pi_geno` table.
+
+To fit [annotated BayesR](annotated_bayesr.md#Two-traits), pass
+`annotations=A` and omit `Pi`. Both fits use the same default starting
+probabilities and [block schedules](annotated_bayesr.md#Two-trait-fast-blocks).
+The annotated fit estimates marker-specific probabilities through seven
+probits and does not accept a custom 16-element vector.

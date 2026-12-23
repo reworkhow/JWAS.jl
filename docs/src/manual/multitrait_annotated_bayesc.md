@@ -76,23 +76,25 @@ and memory use.
 
 ## Startup Behavior
 
-Two-trait annotated BayesC starts from a marker-level joint prior row.
-JWAS accepts two startup forms:
+Omit `Pi` to start every marker with the same joint probabilities as
+unannotated two-trait BayesC.
 
-- `Pi = 0.0`
-- a joint `Pi` dictionary over the four 2-trait states
+| State | Probability |
+| --- | ---: |
+| Neither trait (`00`) | 93.75% |
+| Trait 1 only (`10`) | 1.25% |
+| Trait 2 only (`01`) | 1.25% |
+| Both traits (`11`) | 3.75% |
 
-If `Pi=0.0`, JWAS keeps the legacy dense multi-trait BayesC default and starts
-from:
+Each trait has 5% inclusion. Among markers included for trait 1, the share
+included for both traits is 3.75 / 5 = 75%. Among markers included for
+**either** trait, that share is 3.75 / 6.25 = 60%. The latter probability
+enters the second probit. The three branch probabilities are therefore
+`(0.0625, 0.60, 0.50)`, giving intercepts of about `(-1.5341, 0.2533, 0)`.
 
-- `Pi(00) = 0`
-- `Pi(10) = 0`
-- `Pi(01) = 0`
-- `Pi(11) = 1`
-
-The default target is `[0, 0, 0, 1]` in the fixed state order
-`00, 10, 01, 11`. JWAS represents this to floating-point precision so that
-the probit intercepts stay finite.
+Set `Pi=0.0` explicitly to start with all markers included in both traits.
+JWAS bounds probabilities away from zero and one to keep the intercepts
+finite. You can also supply a joint `Pi` dictionary.
 
 When you supply a joint `Pi` dictionary, `build_model` checks these conditions.
 
@@ -228,7 +230,8 @@ same fixed order used throughout JWAS:
 - JWAS bounds each conditional probability between `eps(Float64)` and
   `1 - eps(Float64)`. When neither single-trait pattern has any mass,
   the unused third split starts at 0.5.
-- The startup `Pi` is only the initial prior. After the first annotation update,
-  JWAS learns marker-specific joint priors from the data and the annotations.
+- After the first marker sweep, JWAS learns marker-specific joint probabilities.
+  The starting `Pi` also affects the marker covariance prior when JWAS derives
+  it from genomic covariance.
 - If you want the old one-trait annotated BayesC behavior, use the single-trait
   page instead: [Annotated BayesC](annotated_bayesc.md).

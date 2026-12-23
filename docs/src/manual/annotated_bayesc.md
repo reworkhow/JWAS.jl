@@ -39,6 +39,13 @@ JWAS stores BayesC `π` as an exclusion probability, so the internal update is:
 \pi_j = 1 - \Phi(a_j^\top \gamma)
 ```
 
+Omit `Pi` in `get_genotypes` for 5% starting inclusion, equivalent to
+`Pi=0.95` in single-trait BayesC. The annotation slopes start at zero and
+the intercept starts at the standard normal quantile of 0.05, about −1.645.
+If you supply a vector of exclusion probabilities, the first marker sweep
+uses each marker's value and the intercept uses the mean inclusion probability.
+Specify `Pi=0.0` to start with all markers included.
+
 During MCMC, JWAS alternates between:
 
 1. sampling marker inclusion indicators and marker effects using current `π_j`
@@ -247,11 +254,8 @@ For more on the streaming backend, see [Streaming Genotype Walkthrough](streamin
 
 ## Practical Notes
 
-- Standard BayesC is still the same model when no `annotations` are provided; JWAS simply fills the `π` vector with one repeated value.
-- Annotated BayesC starts from a deterministic marker-level exclusion vector `π_j` that matches the supplied starting `Pi`.
-- Annotation slopes start at zero. The intercept starts at the inverse normal
-  quantile of the average inclusion probability, bounded away from zero and one.
-  JWAS updates the annotation model after the first phenotype-informed marker sweep.
+- JWAS bounds probabilities away from zero and one when computing the intercept.
+  The first annotation update follows the first marker sweep.
 - Annotation rows are defined on the raw marker order, not the post-QC marker order.
 - If QC drops markers, JWAS drops the corresponding annotation rows before adding the intercept column.
 
