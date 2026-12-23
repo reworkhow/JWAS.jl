@@ -62,9 +62,10 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
 - Single-trait annotated BayesC and BayesR use the corresponding dense or packed machinery with marker-specific priors.
 - In multi-trait BayesA/B/C with unconstrained marker covariance (`Mi.G.constraint == false`), JWAS calls `MTBayesABC_block!` and honors `multi_trait_sampler=:I`, `:II`, or `:auto`.
 - Dense annotated 2-trait BayesC uses the same multi-trait block sampler choices.
-- Dense [two-trait annotated BayesR](annotated_bayesr.md#Two-trait-fast-blocks) uses
+- Dense [two-trait BayesR](bayesc_bayesr_comparison.md#Two-trait-BayesR) uses
   `MTBayesR_block!` with unconstrained marker covariance. Both sequential and
-  independent blocks use the SNP-specific 16-state prior.
+  independent blocks use a shared 16-state prior without annotations and
+  SNP-specific priors [with annotations](annotated_bayesr.md#Two-trait-fast-blocks).
 - In multi-trait BayesA/B/C with `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
 
 ## Single-Trait BayesC Example: Without Blocks
@@ -242,7 +243,7 @@ Under the original BayesR3 convention, most blocks have `s_i = b`, while the fin
 
 Current JWAS repeat policies depend on the marker sampler:
 
-- BayesA, BayesB, BayesC, BayesL, RR-BLUP and two-trait annotated BayesR use `r_i = s_i`.
+- BayesA, BayesB, BayesC, BayesL, RR-BLUP and two-trait BayesR use `r_i = s_i`.
 - Single-trait BayesR uses `r_i = 1` during burn-in and `r_i = s_i` afterward.
 
 With fixed-size partitioning, full blocks have `s_i = b`, while a final short block has a smaller repeat count under the JWAS BayesC policy and under the post-burn-in JWAS BayesR policy. Explicit unequal starts can likewise produce different repeat counts among blocks. These scheduling differences do not stop JWAS from using the generalized BayesR3 block strategy: the block RHS, Gram-matrix update, and block-exit residual reconciliation remain the shared computational pattern.

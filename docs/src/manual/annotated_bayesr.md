@@ -64,19 +64,55 @@ The sequential structure is in the annotation model that generates `pi_j`, not i
 
 ## Initialization
 
-Single-trait annotated BayesR starts from the same default prior as standard BayesR:
+### Single trait
+
+Single-trait BayesR uses the same default class probabilities with or without
+annotations. In order of increasing effect variance, these are
 
 ```math
 \pi = (0.95, 0.03, 0.015, 0.005)
 ```
 
-JWAS expands this to a constant marker-level prior matrix `snp_pi`, so every
-marker starts from the same four-class BayesR prior.
+With annotations, JWAS copies the starting class probabilities to each row
+of `snp_pi`. It converts the default or supplied `Pi` to conditional
+probabilities and sets each intercept to the corresponding standard normal
+quantile. All annotation slopes start at zero, so each marker's initial
+linear predictor equals the intercept at that step.
 
-Annotation coefficients start at zero and JWAS does not fit the annotation model
-before the first phenotype-informed marker sweep. The first BayesR sweep uses the
-supplied starting `snp_pi` directly, and only then does the annotation model
-update the conditional class probabilities.
+| Step | Conditional probability at the default | Intercept |
+| --- | ---: | ---: |
+| Nonzero | 0.05 | −1.6449 |
+| Medium or large given nonzero | 0.02 / 0.05 = 0.40 | −0.2533 |
+| Large given medium or large | 0.005 / 0.02 = 0.25 | −0.6745 |
+
+The first marker sweep uses `snp_pi` directly. The first annotation update
+follows that sweep.
+
+### Two traits
+
+Without annotations, [two-trait BayesR](bayesc_bayesr_comparison.md#Two-trait-BayesR)
+uses one joint probability vector across markers. For an annotated fit,
+pass `annotations` and omit `Pi`. Both fits start from the same default
+probabilities for the 16 pairs.
+
+Each trait has the same four marginal probabilities as in the single-trait
+default. The first three probits use the starting probabilities from
+[two-trait BayesC](multitrait_annotated_bayesc.md#Startup-Behavior). A marker
+has a 5% chance of inclusion for each trait and a 3.75% chance of inclusion
+for both. This gives 75% sharing conditional on inclusion for one specified
+trait.
+
+Given inclusion, each trait has probabilities `(0.60, 0.30, 0.10)` for the
+small, medium and large classes. For markers included in both traits, JWAS
+multiplies the two magnitude probabilities by the shared probability. For
+example, the starting probability of a small effect for trait 1 and a large
+effect for trait 2 is `0.0375 × 0.60 × 0.10 = 0.00225`.
+
+The seven conditional probabilities are
+`(0.0625, 0.60, 0.50, 0.40, 0.25, 0.40, 0.25)`. Their probit intercepts
+are approximately `(-1.5341, 0.2533, 0, -0.2533, -0.6745, -0.2533, -0.6745)`.
+The last four steps use the two magnitude splits from the table above
+for trait 1, then trait 2.
 
 ## Sampler Order
 
@@ -354,11 +390,11 @@ Current v1 exclusions:
 
 ## Two-trait fast blocks
 
-Each SNP has four possible classes per trait and 16 possible class pairs.
-JWAS starts with equal probability for each pair. Seven annotation steps update
-the SNP-specific probabilities once per outer pass. Within each SNP update,
-JWAS draws the class and latent effect for trait one, then conditions trait two
-on those draws. Only the realized effects change the residuals.
+The same block schedules apply with and without annotations. Within each SNP
+update, JWAS draws the class and latent effect for trait one, then conditions
+trait two on those draws. Only the realized effects change the residuals.
+With annotations, seven steps update the SNP-specific probabilities once per
+outer pass.
 
 Choose a schedule with `runMCMC`.
 
@@ -494,7 +530,8 @@ They describe how annotations change the current conditional prior class probabi
 
 ## Practical Notes
 
-- Standard BayesR is unchanged when no `annotations` are provided.
+- Without `annotations`, BayesR uses one shared vector of four probabilities
+  for one trait or 16 probabilities for two traits.
 - Single-trait annotated BayesR starts from the supplied four-class `Pi` vector, then learns marker-specific class probabilities from the data and annotations. Its starting `Pi` must make all three conditional probit splits nondegenerate.
 - Annotation rows are defined on the raw marker order, not the post-QC marker order.
 - If QC drops markers, JWAS drops the corresponding annotation rows before adding the intercept column.

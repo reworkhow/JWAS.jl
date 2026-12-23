@@ -91,10 +91,6 @@ end
 
 copy_pi_input(Pi) = (Pi isa AbstractArray || Pi isa AbstractDict) ? copy(Pi) : Pi
 
-function bayesr_default_pi(Pi)
-    return Pi == 0.0 ? Float64[0.95, 0.03, 0.015, 0.005] : collect(Float64, Pi)
-end
-
 function annotation_starting_pi(annotation_matrix, method, Pi, nmarkers::Integer)
     if annotation_matrix === false || method != "BayesC"
         return copy_pi_input(Pi)
@@ -109,6 +105,17 @@ function annotation_starting_pi(annotation_matrix, method, Pi, nmarkers::Integer
         return collect(Float64, Pi)
     end
     return fill(Float64(Pi), nmarkers)
+end
+
+function setup_marker_probabilities!(geno, annotations, Pi, annotation_storage, shuffle_annotations)
+    geno.pi_omitted = Pi === nothing
+    if Pi === nothing
+        Pi = initial_marker_pi(geno.method, 1, nothing)
+    end
+    geno.π = annotation_starting_pi(annotations, geno.method, Pi, geno.nMarkers)
+    geno.annotation_start_pi = annotations === false ? false : copy_pi_input(geno.π)
+    geno.annotations = build_marker_annotations(annotations, geno.method, geno.π; annotation_storage, shuffle_annotations)
+    return nothing
 end
 
 function build_marker_annotations(annotations, method, Pi; annotation_storage=:auto, shuffle_annotations=false)
@@ -129,11 +136,9 @@ function build_marker_annotations(annotations, method, Pi; annotation_storage=:a
 end
 
 function bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations=false)
-    π = bayesr_default_pi(Pi)
-    bayesr_annotation_probabilities(π)
-    coeffs = zeros(Float64, size(design_matrix, 2), 3)
-    snp_pi = repeat(reshape(π, 1, :), size(design_matrix, 1), 1)
-    return MarkerAnnotations(design_matrix; shuffle_annotations, nsteps=3, nclasses=4, coefficients=coeffs, snp_pi)
+    π = Pi == 0.0 ? bayesr_default_pi() : collect(Float64, Pi)
+    branches = bayesr_annotation_probabilities(π)
+    return nested_marker_annotations(design_matrix, branches, π; shuffle_annotations)
 end
 
 function normalize_annotation_estimatePi(annotation_matrix, estimatePi, method)
@@ -147,7 +152,7 @@ end
 """
     get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32,2},Array{Int64,2}, Array{Int32,2}, Array{Any,2}, DataFrames.DataFrame}, G = false;
                   ## method:
-                  method = "BayesC",Pi = 0.0,estimatePi = true, 
+                  method = "BayesC", Pi = nothing, estimatePi = true,
                   ## variance:
                   G_is_marker_variance = false, df = 4.0,
                   estimate_variance=true, estimate_scale=false,
@@ -188,13 +193,22 @@ O3,0,0,2,1,1
   JWAS still samples the local shrinkage scale of each SNP.
 * Estimated marker variances require finite `df > 2` for a single trait or a diagonal
   constraint, and `df > 1` for joint covariance estimation.
-* In Bayesian variable selection methods, `Pi` for single-trait analyses is a number; `Pi` for multi-trait analyses is
-  a dictionary such as `Pi=Dict([1.0; 1.0]=>0.7,[1.0; 0.0]=>0.1,[0.0; 1.0]=>0.1,[0.0; 0.0]=>0.1)`, defaulting to `all markers
-  have effects (Pi = 0.0)` in single-trait analysis and `all markers have effects on all traits
-  (Pi=Dict([1.0; 1.0]=>1.0,[0.0; 0.0]=>0.0))` in multi-trait analysis. For unannotated BayesC, set
+* Omit `Pi` for 5% starting inclusion per trait in BayesC and BayesR. Joint models
+  start with 75% inclusion on a second trait given inclusion on the first.
+  BayesC uses exclusion probability `0.95` for one trait and a dictionary of
+  inclusion patterns for multiple traits. For two traits the probabilities
+  for (00, 10, 01, 11) are (0.9375, 0.0125, 0.0125, 0.0375).
+  Explicit `Pi=0.0` retains the all-included BayesC start.
+  Single-trait BayesR defaults to `[0.95, 0.03, 0.015, 0.005]` in order of
+  increasing effect variance. Two-trait BayesR splits the nonzero probability
+  on each trait over small, medium and large classes in proportions 0.6, 0.3, 0.1.
+  Without annotations it accepts a joint 16-element vector, ordered as (1,1),
+  (2:4,1), (1,2:4), then (i,j) for i in 2:4 and j in 2:4 with j varying fastest.
+  Class 1 denotes a zero effect. Use dense genotypes for two-trait BayesR.
+  For unannotated BayesC or BayesR, set
   `estimatePi=false` to fix the supplied probabilities. With `estimatePi=true` (the default), declared
   states with zero starting probability can acquire positive probability.
-* With an unannotated joint `Pi` and `G_is_marker_variance=false`, every trait needs
+* With an unannotated joint BayesC `Pi` and `G_is_marker_variance=false`, every trait needs
   positive marginal inclusion. If a pair has zero joint inclusion, its genomic
   covariance must be zero. JWAS initializes that marker covariance at zero and
   still checks the full matrix for positive definiteness. This initialization
@@ -229,7 +243,7 @@ O3,0,0,2,1,1
 """
 function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32,2},Array{Int64,2}, Array{Int32,2}, Array{Any,2}, DataFrames.DataFrame}, G = false;
                        ## method:
-                       method = "BayesC", Pi = 0.0, estimatePi = true, 
+                       method = "BayesC", Pi = nothing, estimatePi = true,
                        ## variance:
                        G_is_marker_variance = false, df = 4.0,
                        estimate_variance = true, estimate_scale = false,
@@ -299,9 +313,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         genotypes.genetic_variance = Variance(G_is_marker_variance ? false : G, df,false,estimate_variance,estimate_scale,constraint)
         genotypes.method     = method
         genotypes.estimatePi = estimatePi
-        genotypes.π          = annotation_starting_pi(annotation_matrix, method, Pi, backend.nMarkers)
-        genotypes.annotation_start_pi = annotation_matrix === false ? false : copy_pi_input(genotypes.π)
-        genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π; annotation_storage, shuffle_annotations)
+        setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
         genotypes.multi_trait_sampler = multi_trait_sampler
 
         println("Genotype informatin:")
@@ -452,9 +464,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     
     genotypes.method     = method
     genotypes.estimatePi = estimatePi
-    genotypes.π          = annotation_starting_pi(annotation_matrix, method, Pi, nMarkers)
-    genotypes.annotation_start_pi = annotation_matrix === false ? false : copy_pi_input(genotypes.π)
-    genotypes.annotations = build_marker_annotations(annotation_matrix, method, genotypes.π; annotation_storage, shuffle_annotations)
+    setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
     genotypes.multi_trait_sampler = multi_trait_sampler
 
     println("Genotype informatin:")

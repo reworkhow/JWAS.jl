@@ -2,6 +2,24 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Fit two-trait BayesR without annotations using dense genotypes and
+  `constraint=false`. JWAS estimates one 16-state mixture across markers
+  or holds it fixed with `estimatePi=false`. Ordinary sweeps, sequential fast
+  blocks and approximate independent blocks are available.
+- Start BayesC and BayesR at 5% inclusion per trait when `Pi` is omitted,
+  with or without annotations. In joint models, a marker included for one
+  trait has a 75% starting probability of inclusion for any other trait.
+  Set `Pi=0.0` explicitly in BayesC to retain the previous all-included start.
+- Initialize annotation slopes at zero and each probit intercept from its
+  conditional probability. Single-trait BayesR keeps its four-class mixture.
+  Two-trait BayesR now uses that mixture for each trait in place of uniform
+  probabilities over the 16 pairs.
+- Starting `Pi` still enters the conversion from genomic covariance to the
+  marker covariance prior. Check this prior when repeating an older analysis
+  with the new defaults.
+
 ## v3.4.0 — 2026-12-21
 
 - Reduce annotation memory use for single-trait and two-trait BayesC and

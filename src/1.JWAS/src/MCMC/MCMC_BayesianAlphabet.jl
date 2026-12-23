@@ -92,7 +92,14 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
             Mi.meanVara, Mi.meanVara2 = _posterior_moments(Mi.method == "BayesB" ? mme.R.val : Mi.G.val)
             Mi.meanScaleVara, Mi.meanScaleVara2 = _posterior_moments(Mi.G.scale)
             if is_multi_trait
-                Mi.π = Mi.G.constraint ? zeros(Mi.ntraits) : copy(Mi.π)
+                if Mi.G.constraint
+                    # Independent trait sweeps take marginal exclusion probabilities.
+                    Mi.π = Mi.method == "BayesC" && Mi.π isa AbstractDict ?
+                        [sum(p for (s, p) in Mi.π if iszero(s[t]); init=0.0) for t in 1:Mi.ntraits] :
+                        zeros(Mi.ntraits)
+                else
+                    Mi.π = copy(Mi.π)
+                end
             end
             Mi.mean_pi = is_multi_trait && !Mi.estimatePi ? copy(Mi.π) : _posterior_zeros(Mi.π)
             Mi.mean_pi2 = _posterior_zeros(Mi.π)
@@ -285,6 +292,8 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                     if is_multi_trait
                         if has_marker_annotations(Mi)
                             update_marker_annotation_priors!(Mi)
+                        elseif Mi.method == "BayesR"
+                            Mi.π = sample_bayesr_joint_pi(Mi.δ)
                         elseif Mi.G.constraint==true
                             Mi.π = [samplePi(sum(Mi.δ[i]), Mi.nMarkers) for i in 1:mme.nModels]
                         else

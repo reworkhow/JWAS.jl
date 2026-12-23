@@ -4,13 +4,14 @@ using LinearAlgebra
 using Random
 
 @testset "Multi-trait missing phenotypes with fixed residual covariance" begin
+    # Both Gaussian posterior calculations condition on the marker being active on both traits.
     @testset "One-marker posterior with an intercept" begin
         mktempdir() do tmpdir
             calls = reshape(Float32[0, 2, 2, 2], :, 1)
             covariance = [1.0 0.0; 0.0 1.0]
             global fixed_residual_geno = get_genotypes(
                 calls, covariance; method="BayesC", center=false, quality_control=false,
-                G_is_marker_variance=true, estimate_variance=false, estimatePi=false,
+                G_is_marker_variance=true, estimate_variance=false, Pi=0.0, estimatePi=false,
             )
             data = DataFrame(ID=string.(1:4), y1=zeros(4), y2=[0.0, 0.0, missing, missing])
             model = build_model("y1 = intercept + fixed_residual_geno; y2 = intercept + fixed_residual_geno",
@@ -66,7 +67,7 @@ using Random
                 @testset "$storage storage" begin
                     global fixed_mixed_geno = get_genotypes(
                         source, marker_cov; method="BayesC", storage, center=false, quality_control=false,
-                        G_is_marker_variance=true, estimate_variance=false, estimatePi=false,
+                        G_is_marker_variance=true, estimate_variance=false, Pi=0.0, estimatePi=false,
                     )
                     try
                         model = build_model("y1 = intercept + age + litter + fixed_mixed_geno; " *

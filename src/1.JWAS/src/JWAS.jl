@@ -135,7 +135,7 @@ end
             output_samples_for_all_parameters = false,
             ##for deprecated JWAS
             methods                         = "conventional (no markers)",
-            Pi                              = 0.0,
+            Pi                              = nothing,
             estimatePi                      = false)
 
 **Run MCMC for Bayesian Linear Mixed Models with or without estimation of variance components.**
@@ -245,7 +245,7 @@ function runMCMC(mme::MME,df;
                 output_samples_for_all_parameters = false,
                 #for deprecated JWAS
                 methods                         = "conventional (no markers)",
-                Pi                              = 0.0,
+                Pi                              = nothing,
                 estimatePi                      = false,
                 estimate_scale                   = false, #this has been moved to get_genotypes()
                 estimate_variance               = true,   #this has been moved to build_MME() and set_random()
@@ -302,7 +302,8 @@ function runMCMC(mme::MME,df;
         for Mi in mme.M
             if Mi.name == false
                 Mi.name              = "geno"
-                Mi.π                 = Pi
+                Mi.pi_omitted        = Pi === nothing
+                Mi.π                 = initial_marker_pi(methods, Mi.ntraits, Pi)
                 Mi.estimatePi        = estimatePi
                 Mi.G.estimate_scale  = estimate_scale
                 Mi.method            = methods
@@ -840,6 +841,12 @@ function getMCMCinfo(mme)
                         else
                             pi_display = (Mi.method != "BayesR" && Mi.annotations === false && Mi.π isa AbstractVector) ? Mi.π[1] : Mi.π
                             @printf("%-30s %20s\n","π",pi_display)
+                        end
+                    elseif Mi.method == "BayesR"
+                        println("\nBayesR class pairs (1 = zero, 2 = small, 3 = medium, 4 = large)")
+                        @printf("%-30s %20s\n", join(mme.lhsVec, ", "), "probability")
+                        for (state, probability) in zip(ANNOTATED_BAYESR_MT_STATES, Mi.π)
+                            @printf("%-30s %20g\n", string(state), probability)
                         end
                     else
                         println("\nΠ: (Y(yes):included; N(no):excluded)\n")

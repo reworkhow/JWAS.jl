@@ -837,7 +837,7 @@ end
         @test ann_st.snp_pi === false
         @test model_st.M[1].π isa AbstractVector
         @test length(model_st.M[1].π) == model_st.M[1].nMarkers
-        @test all(model_st.M[1].π .≈ 0.0)
+        @test all(model_st.M[1].π .≈ 0.95)
     end
 
     @testset "rejects reusing a joint-Pi annotated BayesC genotype in a single-trait build" begin

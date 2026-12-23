@@ -26,11 +26,16 @@ function model_genotype_term(source::Genotypes, name, traits)
     term.storage_mode = source.storage_mode
     term.method = source.method
     term.multi_trait_sampler = source.multi_trait_sampler
+    term.pi_omitted = source.pi_omitted
     term.genetic_variance = deepcopy(source.genetic_variance)
     term.G = deepcopy(source.G)
     term.estimatePi = source.estimatePi
     term.α = copy(source.α)
-    term.π = deepcopy(source.π)
+    term.π = if source.annotations === false
+        initial_marker_pi(term.method, term.ntraits, term.pi_omitted ? nothing : source.π)
+    else
+        deepcopy(source.π)
+    end
     term.annotation_start_pi = deepcopy(source.annotation_start_pi)
     # The finalizer constructs new annotation state using the read-only design.
     term.annotations = source.annotations

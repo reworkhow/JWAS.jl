@@ -113,6 +113,8 @@ println()
         end
 
         include(joinpath(@__DIR__, "unit", "test_hybrid_annotations.jl"))
+        include(joinpath(@__DIR__, "unit", "test_mixture_starts.jl"))
+        include(joinpath(@__DIR__, "unit", "test_bayesr_joint_pi.jl"))
 
         @testset "Annotated BayesC" begin
             include(joinpath(@__DIR__, "unit", "test_annotated_bayesc.jl"))
