@@ -15,6 +15,10 @@ annotated methods: the same annotation matrix and starting `Pi` always go into
 `get_genotypes`, while only model-dependent internal state is deferred.
 """
 
+const DEFAULT_MARKER_INCLUSION = 0.05
+const DEFAULT_TRAIT_SHARING = 0.75
+bayesr_default_pi() = Float64[1 - DEFAULT_MARKER_INCLUSION, 0.03, 0.015, 0.005]
+
 const ANNOTATED_BAYESC_MT_STATES = ((0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0))
 
 # Multi-trait BayesR keeps the single-trait BayesR class convention
@@ -38,6 +42,75 @@ const ANNOTATED_BAYESR_MT_STATES = let
         push!(states, (k, l))
     end
     Tuple(states)
+end
+
+# With probability inclusion/sharing, draw independent Bernoulli(sharing)
+# indicators. Otherwise all traits are off. Every pair then has the same
+# marginal inclusion and conditional sharing, even in a larger joint model.
+function default_bayesc_joint_pi(ntraits)
+    sharing = DEFAULT_TRAIT_SHARING
+    weight = DEFAULT_MARKER_INCLUSION / sharing
+    pi = Dict{Vector{Float64},Float64}()
+    for mask in 0:(2^ntraits - 1)
+        state = digits(mask; base=2, pad=ntraits)
+        k = count_ones(mask)
+        mass = weight * sharing^k * (1 - sharing)^(ntraits - k)
+        pi[Float64.(state)] = iszero(mask) ? 1 - weight + mass : mass
+    end
+    return pi
+end
+
+# Resolve omitted probabilities only when the number of traits is known.
+function initial_marker_pi(method, ntraits, pi)
+    if method == "BayesR" && (pi === nothing || pi == 0.0)
+        return ntraits == 2 ? annotated_bayesr_mt_default_row() : bayesr_default_pi()
+    elseif method == "BayesC" && pi === nothing
+        return ntraits == 1 ? 1 - DEFAULT_MARKER_INCLUSION : default_bayesc_joint_pi(ntraits)
+    end
+    return pi === nothing ? 0.0 : deepcopy(pi)
+end
+
+function annotated_bayesc_mt_default_row()
+    return annotated_bayesc_mt_row_from_dict(default_bayesc_joint_pi(2))
+end
+
+function pattern_branch_probabilities(row)
+    _, p10, p01, p11 = row
+    single = p10 + p01
+    active = single + p11
+    # The final split is unused if both singleton probabilities are zero.
+    return (active, p11 / active, iszero(single) ? 0.5 : p10 / single)
+end
+
+function bayesr_mt_default_branches()
+    patterns = pattern_branch_probabilities(annotated_bayesc_mt_default_row())
+    _, larger, large = bayesr_annotation_probabilities(bayesr_default_pi())
+    return (patterns..., larger, large, larger, large)
+end
+
+function probit_intercepts(branches)
+    return quantile.(Normal(), clamp.(branches, eps(Float64), 1 - eps(Float64)))
+end
+
+# Rebuild just one row, including the sampler's clipping of endpoint probabilities.
+function initial_probit_row(branches, nclasses, rebuild!)
+    row = Matrix{Float64}(undef, 1, nclasses)
+    rebuild!(row, reshape(collect(probit_intercepts(branches)), 1, :))
+    return vec(row)
+end
+
+annotated_bayesr_mt_default_row() = initial_probit_row(
+    bayesr_mt_default_branches(), length(ANNOTATED_BAYESR_MT_STATES), rebuild_bayesr_mt_priors!)
+
+function nested_marker_annotations(design, branches, row; shuffle_annotations)
+    nmarkers, nfeatures = size(design)
+    coeffs = zeros(Float64, nfeatures, length(branches))
+    coeffs[1, :] .= probit_intercepts(branches)
+    ann = MarkerAnnotations(design; shuffle_annotations, nsteps=length(branches),
+                            nclasses=length(row), coefficients=coeffs,
+                            snp_pi=repeat(reshape(row, 1, :), nmarkers, 1))
+    ann.mu .= view(coeffs, 1:1, :)
+    return ann
 end
 
 """
@@ -71,8 +144,9 @@ function finalize_marker_annotation_setup!(genotypei::Genotypes)
         end
     elseif genotypei.method == "BayesR"
         if genotypei.ntraits == 1
+            genotypei.π = initial_marker_pi("BayesR", 1, genotypei.annotation_start_pi)
             genotypei.annotations = bayesr_single_trait_annotations(
-                genotypei.annotations.design_matrix, genotypei.annotation_start_pi;
+                genotypei.annotations.design_matrix, genotypei.π;
                 shuffle_annotations=genotypei.annotations.shuffle_annotations)
         else
             initialize_bayesr_mt_annotations!(genotypei)
@@ -110,74 +184,35 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
     genotypei.ntraits == 2 || error("Annotated multi-trait BayesC currently supports exactly 2 traits.")
 
     raw_pi = genotypei.annotation_start_pi
-    start_row = if raw_pi isa AbstractDict
+    start_row = if genotypei.pi_omitted
+        annotated_bayesc_mt_default_row()
+    elseif raw_pi isa AbstractDict
         annotated_bayesc_mt_row_from_dict(raw_pi)
-    elseif raw_pi == 0.0
-        # Preserve the legacy multi-trait BayesC default: before seeing data,
-        # all markers start in the all-traits-active state when Pi is omitted.
-        annotated_bayesc_mt_default_row()
-    elseif raw_pi isa AbstractVector{<:Real} &&
-           length(raw_pi) == genotypei.nMarkers &&
-           all(iszero, Float64.(raw_pi))
-        annotated_bayesc_mt_default_row()
+    elseif raw_pi == 0.0 || (raw_pi isa AbstractVector{<:Real} &&
+                              length(raw_pi) == genotypei.nMarkers && all(iszero, raw_pi))
+        # Explicit zero exclusion requests the legacy all-active start.
+        Float64[0, 0, 0, 1]
     else
         error("Annotated multi-trait BayesC requires Pi=0.0 or a joint Pi dictionary.")
     end
-    # The three probits model any effect, sharing given an effect, and trait 1
-    # given a single-trait effect. The last split is unused if both singles
-    # have zero mass, so start its intercept at zero.
-    _, p10, p01, p11 = start_row
-    single = p10 + p01
-    active = single + p11
-    branches = (active, p11 / active, iszero(single) ? 0.5 : p10 / single)
-    design_matrix = genotypei.annotations.design_matrix
-    coeffs = zeros(Float64, size(design_matrix, 2), 3)
-    intercepts = view(coeffs, 1:1, :)
-    coeffs[1, :] .= quantile.(Normal(), clamp.(branches, eps(Float64), 1 - eps(Float64)))
-
-    # All slopes start at zero. Reconstruct the common row just once using
-    # the sampler's probability bounds, including at exact zero or one.
-    initial_pi = Matrix{Float64}(undef, 1, 4)
-    rebuild_bayesc_mt_tree_priors!(initial_pi, intercepts)
-    genotypei.annotations = MarkerAnnotations(
-        design_matrix;
-        shuffle_annotations=genotypei.annotations.shuffle_annotations,
-        nsteps=3,
-        nclasses=4,
-        coefficients=coeffs,
-        snp_pi=repeat(initial_pi, genotypei.nMarkers, 1),
-    )
-    genotypei.annotations.mu .= intercepts
-    genotypei.π = annotated_bayesc_mt_pi_dict(vec(initial_pi))
+    branches = pattern_branch_probabilities(start_row)
+    row = initial_probit_row(branches, 4, rebuild_bayesc_mt_tree_priors!)
+    ann = genotypei.annotations
+    genotypei.annotations = nested_marker_annotations(
+        ann.design_matrix, branches, row; shuffle_annotations=ann.shuffle_annotations)
+    genotypei.π = annotated_bayesc_mt_pi_dict(row)
     return nothing
 end
 
 function initialize_bayesr_mt_annotations!(genotypei::Genotypes)
-    if genotypei.annotations === false || genotypei.method != "BayesR" || genotypei.ntraits == 1
-        return nothing
-    end
     genotypei.ntraits == 2 || error("Annotated multi-trait BayesR currently supports exactly 2 traits.")
-
-    start_row = annotated_bayesr_mt_default_row()
-    design_matrix = genotypei.annotations.design_matrix
-    coeffs = zeros(Float64, size(design_matrix, 2), 7)
-    genotypei.annotations = MarkerAnnotations(
-        design_matrix;
-        shuffle_annotations=genotypei.annotations.shuffle_annotations,
-        nsteps=7,
-        nclasses=length(ANNOTATED_BAYESR_MT_STATES),
-        coefficients=coeffs,
-        snp_pi=repeat(reshape(start_row, 1, :), genotypei.nMarkers, 1),
-    )
-    genotypei.π = copy(start_row)
+    ann = genotypei.annotations
+    genotypei.π = annotated_bayesr_mt_default_row()
+    genotypei.annotations = nested_marker_annotations(
+        ann.design_matrix, bayesr_mt_default_branches(), genotypei.π;
+        shuffle_annotations=ann.shuffle_annotations)
     return nothing
 end
-
-# Default startup row for annotated 2-trait BayesC, in the
-# ANNOTATED_BAYESC_MT_STATES order: 00, 10, 01, 11. This keeps the
-# legacy multi-trait BayesC default that all markers start in state 11
-# when Pi is omitted.
-annotated_bayesc_mt_default_row() = Float64[0.0, 0.0, 0.0, 1.0]
 
 function annotated_bayesc_mt_state_keys()
     return [Float64[state...] for state in ANNOTATED_BAYESC_MT_STATES]
@@ -186,8 +221,6 @@ end
 function annotated_bayesr_mt_state_keys()
     return [Int[state...] for state in ANNOTATED_BAYESR_MT_STATES]
 end
-
-annotated_bayesr_mt_default_row() = fill(1.0 / length(ANNOTATED_BAYESR_MT_STATES), length(ANNOTATED_BAYESR_MT_STATES))
 
 @inline is_bayesc_indicator(x) = x isa Real && (isequal(x, 0) || isequal(x, 1))
 

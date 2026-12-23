@@ -30,6 +30,19 @@ probabilities consistently for dense and hybrid designs. Two-trait pattern
 splits are (0.0625, 0.60, 0.50), followed for BayesR by (0.40, 0.25) per
 active trait. Single-trait BayesR uses (0.05, 0.40, 0.25).
 
+## Unannotated two-trait BayesR
+
+The user also requested the global mixture version of two-trait BayesR.
+Use the same 16 joint states, first-sweep probabilities and conditional
+marker sampler as the annotated version. Use a vector shared across markers
+in ordinary, sequential and independent block sweeps. Given joint class
+counts n, sample one Dirichlet(n + 1) per iteration when estimating Pi.
+Support fixed probabilities and an explicit 16-entry joint vector in JWAS
+order. Keep the two-trait, dense, unconstrained covariance requirements.
+Validate support for the trait-at-a-time kernel. Derive covariance with the
+same scale factors as the annotated path, without allocating a prior matrix
+per marker. Check posterior output, class counts, fixed Pi and all schedules.
+
 ## Scope and checks
 
 Keep the current covariance conversion (#173), starting effects, sampler

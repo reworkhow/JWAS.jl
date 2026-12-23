@@ -164,7 +164,8 @@ end
                 if method == "BayesR"
                     @test only(a.M).annotations.snp_pi !== only(b.M).annotations.snp_pi
                     @test only(b.M).annotations.snp_pi == reuse_input.annotations.snp_pi
-                    @test all(iszero, only(b.M).annotations.coefficients)
+                    @test only(b.M).annotations.coefficients == reuse_input.annotations.coefficients
+                    @test only(b.M).annotations.coefficients !== reuse_input.annotations.coefficients
                 end
                 fit(b, 234, false, :cpu)
                 @test first(only(a.M).α) !== first(only(b.M).α)

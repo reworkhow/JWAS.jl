@@ -497,10 +497,13 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
                 throw(ArgumentError("$name constraint=true requires multiple traits."))
             Mi.G.df = variance_df(Mi.genetic_variance.df, dimension, name, Mi.G.estimate_variance;
                                   constraint=Mi.G.constraint)
-            #(1) Pi in multi-trait analysis
-            if (mme.nModels !=1 || mme.MCMCinfo.RRM != false) && Mi.π==0.0 && !(Mi.method in ["RR-BLUP","BayesL"])
+            # Random regression uses coefficient indicators, not trait indicators.
+            if mme.MCMCinfo.RRM !== false && Mi.method == "BayesC" && Mi.pi_omitted
+                Mi.π = 0.0
+            end
+            #(1) Explicit zero exclusion and legacy multi-trait methods
+            if (mme.nModels !=1 || mme.MCMCinfo.RRM != false) && Mi.π==0.0 && !(Mi.method in ["RR-BLUP","BayesL","BayesR"])
                 println()
-                printstyled("Pi (Π) is not provided.\n",bold=false)
                 printstyled("Pi (Π) is generated assuming all markers have effects on all traits.\n",bold=false)
                 mykey=Array{Float64}(undef,0)
                 ntraits=mme.nModels
@@ -516,7 +519,7 @@ function set_marker_hyperparameters_variances_and_pi(mme::MME)
                 Mi.π = Pi
             end
             if Mi.method == "BayesR" && Mi.π == 0.0
-                Mi.π = Float64[0.95, 0.03, 0.015, 0.005]
+                Mi.π = Mi.ntraits == 2 ? annotated_bayesr_mt_default_row() : bayesr_default_pi()
             end
             #(2) marker effect variances
             if Mi.G.val === false
@@ -639,6 +642,22 @@ end
 
 function genetic2marker(M::Genotypes, π::AbstractVector{<:Real})
     if M.method == "BayesR"
+        if M.ntraits == 2
+            # Same weighted moments as the marker-specific conversion. A
+            # shared mixture lets us sum the allele-frequency weights once.
+            bayesr_mt_validate_priors(π, M.nMarkers)
+            denom = zeros(2, 2)
+            for (prob, (a, b)) in zip(π, ANNOTATED_BAYESR_MT_STATES)
+                denom[1, 1] += prob * BAYESR_GAMMA[a]
+                denom[2, 2] += prob * BAYESR_GAMMA[b]
+                denom[1, 2] += prob * sqrt(BAYESR_GAMMA[a] * BAYESR_GAMMA[b])
+            end
+            denom[2, 1] = denom[1, 2]
+            denom .*= M.sum2pq
+            all(denom .> 0) || error("Multi-trait BayesR implied covariance denominator must be positive.")
+            M.G.val = M.genetic_variance.val ./ denom
+            return nothing
+        end
         length(π) == length(BAYESR_GAMMA) || error("BayesR Pi must have length 4.")
         denom = M.sum2pq * sum(BAYESR_GAMMA .* π)
         denom > 0 || error("BayesR implied variance denominator must be positive.")

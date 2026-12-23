@@ -17,6 +17,19 @@ function samplePi(delta::AbstractVector{<:Integer}, nclasses::Integer)
 end
 
 #multi-trait
+function sample_bayesr_joint_pi(deltaArray, rng::AbstractRNG=Random.default_rng())
+    length(deltaArray) == 2 || throw(ArgumentError("Joint BayesR Pi requires two traits."))
+    first_trait, second_trait = deltaArray
+    # One observation per marker, even if a fast block visited it multiple times.
+    # The unit Dirichlet prior allows initially empty classes to acquire mass.
+    concentration = ones(Float64, length(ANNOTATED_BAYESR_MT_STATES))
+    for j in eachindex(first_trait, second_trait)
+        state = (first_trait[j], second_trait[j])
+        concentration[annotated_bayesr_mt_state_index(state)] += 1
+    end
+    return rand(rng, Dirichlet(concentration))
+end
+
 function samplePi(deltaArray::Union{Array{Array{Float64,1},1},Array{Array{Float32,1},1}},BigPi)
   temp = deltaArray[1]
   ntraits = size(deltaArray,1)

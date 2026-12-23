@@ -51,8 +51,9 @@ using Random
         @test size(geno.annotations.coefficients) == (size(annotations, 2) + 1, 3)
         @test size(geno.annotations.snp_pi) == (geno.nMarkers, 4)
         @test geno.annotations.design_matrix[:, 1] == ones(size(annotations, 1))
-        @test all(geno.annotations.coefficients .== 0.0)
-        @test all(geno.annotations.mu .== 0.0)
+        @test geno.annotations.coefficients[1, :] ≈ quantile.(Normal(), [0.05, 0.4, 0.25])
+        @test all(iszero, geno.annotations.coefficients[2:end, :])
+        @test geno.annotations.mu ≈ geno.annotations.design_matrix * geno.annotations.coefficients
         @test geno.annotations.snp_pi == repeat(reshape(start_pi, 1, :), geno.nMarkers, 1)
     end
 

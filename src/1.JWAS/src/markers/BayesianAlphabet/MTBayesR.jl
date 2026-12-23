@@ -1,5 +1,4 @@
-@inline bayesr_mt_prior_row(π::AbstractVector, ::Integer) = π
-@inline bayesr_mt_prior_row(π::AbstractMatrix, marker::Integer) = view(π, marker, :)
+mt_bayesr_priors(geno) = geno.annotations === false ? geno.π : geno.annotations.snp_pi
 
 function bayesr_mt_validate_priors(π::AbstractVector, nmarkers::Integer)
     length(π) == length(ANNOTATED_BAYESR_MT_STATES) || error("Multi-trait BayesR pi vector must have $(length(ANNOTATED_BAYESR_MT_STATES)) entries.")
@@ -55,10 +54,9 @@ function mt_bayesr_trait_class_conditionals(trait::Integer,
 end
 
 function MTBayesR!(genotypes, ycorr_array, vare)
-    priors = genotypes.annotations === false ? genotypes.π : genotypes.annotations.snp_pi
     MTBayesR!(genotypes.mArray, genotypes.mRinvArray, genotypes.mpRinvm,
               ycorr_array, genotypes.β, genotypes.δ, genotypes.α,
-              vare, genotypes.G.val, priors, BAYESR_GAMMA)
+              vare, genotypes.G.val, mt_bayesr_priors(genotypes), BAYESR_GAMMA)
 end
 
 function MTBayesR!(xArray,
@@ -106,7 +104,7 @@ function mt_bayesr_draw_marker!(rng, state, work, j, projection)
         work.w[t] = projection[t] + norm * Float64(state.alpha[t][j])
     end
 
-    prior = bayesr_mt_prior_row(state.priors, j)
+    prior = bayesr_prior_row(state.priors, j)
     for t in 1:2
         log_weights, means, vars = mt_bayesr_trait_class_conditionals(
             t, j, work.w, work.beta, work.delta, norm, state.Rinv, state.Ginv,
@@ -131,7 +129,7 @@ end
 
 function MTBayesR_block!(geno, residuals, vare, weights, independent_blocks)
     state = mt_bayesr_sweep_state(geno.mpRinvm, geno.β, geno.δ, geno.α, vare,
-                                  geno.G.val, geno.annotations.snp_pi, BAYESR_GAMMA)
+                                  geno.G.val, mt_bayesr_priors(geno), BAYESR_GAMMA)
     return mt_bayesr_block_sweep!(state, geno.MArray, geno.MpRinvM, residuals,
                                    weights, independent_blocks)
 end

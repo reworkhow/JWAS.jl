@@ -52,17 +52,21 @@ function errors_args(mme)
             if Mi.method == "BayesR"
                 mme.MCMCinfo.RRM == false || error("BayesR v1 does not support random regression model (RRM).")
                 if mme.nModels > 1
-                    Mi.annotations !== false || error("BayesR v1 supports multi-trait analysis only with annotations.")
-                    mme.nModels == 2 || error("Annotated multi-trait BayesR currently supports exactly 2 traits.")
-                    Mi.storage_mode == :dense || error("Annotated multi-trait BayesR supports storage=:dense only.")
-                    Mi.G.constraint == false || error("Annotated multi-trait BayesR v1 supports constraint=false only.")
+                    mme.nModels == 2 || error("Multi-trait BayesR currently supports exactly 2 traits.")
+                    Mi.storage_mode == :dense || error("Multi-trait BayesR supports storage=:dense only.")
+                    Mi.G.constraint == false || error("Multi-trait BayesR supports constraint=false only.")
                 end
                 if Mi.π != 0.0
-                    Mi.π isa AbstractVector || error("BayesR Pi must be a length 4 vector or 0.0 for defaults.")
-                    expected_pi_length = mme.nModels == 1 ? 4 : length(annotated_bayesr_mt_state_keys())
+                    expected_pi_length = mme.nModels == 1 ? 4 : length(ANNOTATED_BAYESR_MT_STATES)
+                    Mi.π isa AbstractVector{<:Real} || error("BayesR Pi must be a numeric vector of length $expected_pi_length.")
                     length(Mi.π) == expected_pi_length || error("BayesR Pi must have length $expected_pi_length.")
                     all(x -> x >= 0, Mi.π) || error("BayesR Pi entries must be nonnegative.")
                     isapprox(sum(Mi.π), 1.0; atol=1e-8) || error("BayesR Pi must sum to 1.")
+                    if mme.nModels == 2 && Mi.annotations === false
+                        Mi.π = collect(Float64, Mi.π)
+                        # A Dirichlet update gives every class positive mass.
+                        Mi.estimatePi || validate_bayesr_joint_support(Mi.π)
+                    end
                     if Mi.annotations !== false && mme.nModels == 1
                         total_nonzero = Mi.π[2] + Mi.π[3] + Mi.π[4]
                         total_larger = Mi.π[3] + Mi.π[4]
@@ -147,6 +151,24 @@ function errors_args(mme)
             end
         end
     end
+end
+
+# A conditional marker sweep changes just one trait at a time. It cannot
+# cross between disconnected sets of positive joint probabilities.
+function validate_bayesr_joint_support(pi)
+    remaining = Set(s for (s, p) in zip(ANNOTATED_BAYESR_MT_STATES, pi) if p > 0)
+    pending = [pop!(remaining)]
+    while !isempty(pending)
+        a, b = pop!(pending)
+        for k in eachindex(BAYESR_GAMMA), neighbor in ((a, k), (k, b))
+            if neighbor in remaining
+                delete!(remaining, neighbor)
+                push!(pending, neighbor)
+            end
+        end
+    end
+    isempty(remaining) || throw(ArgumentError(
+        "Two-trait BayesR requires positive Pi states connected by changing one trait at a time."))
 end
 
 function check_outputID(mme)
