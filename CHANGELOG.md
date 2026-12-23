@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Accept a custom 16-state `Pi` in annotated two-trait BayesR (#168).
+  The first sweep uses the supplied probabilities. Later sweeps use
+  marker-specific probabilities from the seven probits.
+- Explain which starting probabilities fail the inclusion checks in
+  annotated two-trait BayesC (#170). For incompatible genomic covariance
+  and starting `Pi`, report the affected traits, allowable genetic correlation
+  and implied marker correlation in BayesC and BayesR (#173).
+- Rename internal annotation functions to distinguish sampling the model
+  from rebuilding marker probabilities (#174). The public API is unchanged
+  by these renames.
 - Fit two-trait BayesR without annotations using dense genotypes and
   `constraint=false`. JWAS estimates one 16-state mixture across markers
   or holds it fixed with `estimatePi=false`. Ordinary sweeps, sequential fast
