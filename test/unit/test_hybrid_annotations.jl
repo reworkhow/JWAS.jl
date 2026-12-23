@@ -123,7 +123,7 @@ using Test, JWAS, Random, LinearAlgebra, SparseArrays, DataFrames
                 next_draw = rand()
                 Random.seed!(seed)
                 if binary
-                    JWAS.update_marker_annotation_priors!(geno)
+                    JWAS.update_marker_annotation_model!(geno)
                 else
                     JWAS.sample_nested_annotation_probit_step!(ann, 2, response, rows)
                 end

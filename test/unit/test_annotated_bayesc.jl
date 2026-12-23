@@ -345,7 +345,7 @@ end
         geno.annotations.mu[1] = 0.3
 
         Random.seed!(20260309)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
         actual_liability = copy(geno.annotations.liability)
         actual_coefficients = copy(geno.annotations.coefficients)
         actual_mu = copy(geno.annotations.mu)
@@ -392,7 +392,7 @@ end
         geno.annotations.mu .= geno.annotations.design_matrix * geno.annotations.coefficients
 
         Random.seed!(20260610)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
         actual_liability = copy(geno.annotations.liability)
         actual_coefficients = copy(geno.annotations.coefficients)
         actual_variance = geno.annotations.variance
@@ -443,7 +443,7 @@ end
         geno.annotations = JWAS.MarkerAnnotations(reshape([1.0], 1, 1); variance=0.25)
 
         Random.seed!(20260611)
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
 
         @test geno.annotations.variance == 0.25
     end
@@ -557,7 +557,7 @@ end
             @test all(row -> isapprox(row, expected; atol=1e-14), eachrow(ann.snp_pi))
             @test JWAS.annotated_bayesc_mt_row_from_dict(term.π) == ann.snp_pi[1, :]
             initial = copy(ann.snp_pi)
-            JWAS.rebuild_bayesc_mt_tree_priors!(ann)
+            JWAS.rebuild_bayesc_mt_tree_probabilities!(ann)
             @test initial == ann.snp_pi
             @test isnothing(multitrait_bayesc_annotation_error(model, phenotypes_mt; fast_blocks=blocks))
             @test all(isfinite, ann.coefficients)

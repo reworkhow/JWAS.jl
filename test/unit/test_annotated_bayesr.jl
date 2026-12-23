@@ -394,7 +394,7 @@ using Random
         @test upper == [0.0, Inf, Inf, 0.0]
     end
 
-    @testset "BayesR annotation prior refresh builds 4-class snp_pi" begin
+    @testset "BayesR annotation model update builds 4-class snp_pi" begin
         annotations = rand(Float64, 5, 2)
         geno = get_genotypes(
             genofile, 1.0;
@@ -405,7 +405,7 @@ using Random
         )
         geno.δ = [Int[1, 2, 3, 4, 2]]
 
-        JWAS.update_marker_annotation_priors!(geno)
+        JWAS.update_marker_annotation_model!(geno)
 
         @test size(geno.annotations.snp_pi) == (geno.nMarkers, 4)
         @test all(isfinite, geno.annotations.snp_pi)
@@ -413,7 +413,7 @@ using Random
         @test all((0.0 .< geno.annotations.snp_pi) .& (geno.annotations.snp_pi .< 1.0))
     end
 
-    @testset "multi-trait annotated BayesR prior rows" begin
+    @testset "multi-trait annotated BayesR class probabilities" begin
         design = [1.0 0.0; 1.0 1.0]
         ann = JWAS.MarkerAnnotations(
             design;
@@ -424,14 +424,14 @@ using Random
         )
         ann.mu .= ann.design_matrix * ann.coefficients
 
-        JWAS.rebuild_bayesr_mt_priors!(ann)
+        JWAS.rebuild_bayesr_mt_probabilities!(ann)
 
         @test all(abs.(sum(ann.snp_pi, dims=2) .- 1.0) .< 1e-10)
         @test ann.snp_pi[1, JWAS.annotated_bayesr_mt_state_index([1, 1])] ≈ 0.5
 
         ann.coefficients[:, 5] .= [0.0, 3.0]
         ann.mu .= ann.design_matrix * ann.coefficients
-        JWAS.rebuild_bayesr_mt_priors!(ann)
+        JWAS.rebuild_bayesr_mt_probabilities!(ann)
 
         idx_41 = JWAS.annotated_bayesr_mt_state_index([4, 1])
         idx_14 = JWAS.annotated_bayesr_mt_state_index([1, 4])

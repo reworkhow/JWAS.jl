@@ -100,7 +100,7 @@ function initial_probit_row(branches, nclasses, rebuild!)
 end
 
 annotated_bayesr_mt_default_row() = initial_probit_row(
-    bayesr_mt_default_branches(), length(ANNOTATED_BAYESR_MT_STATES), rebuild_bayesr_mt_priors!)
+    bayesr_mt_default_branches(), length(ANNOTATED_BAYESR_MT_STATES), rebuild_bayesr_mt_probabilities!)
 
 function nested_marker_annotations(design, branches, row; shuffle_annotations)
     nmarkers, nfeatures = size(design)
@@ -196,7 +196,7 @@ function initialize_bayesc_mt_annotations!(genotypei::Genotypes)
         error("Annotated multi-trait BayesC requires Pi=0.0 or a joint Pi dictionary.")
     end
     branches = pattern_branch_probabilities(start_row)
-    row = initial_probit_row(branches, 4, rebuild_bayesc_mt_tree_priors!)
+    row = initial_probit_row(branches, 4, rebuild_bayesc_mt_tree_probabilities!)
     ann = genotypei.annotations
     genotypei.annotations = nested_marker_annotations(
         ann.design_matrix, branches, row; shuffle_annotations=ann.shuffle_annotations)
