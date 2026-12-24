@@ -168,7 +168,7 @@ end
                   ## others:
                   center=true,starting_value=false,
                   annotations=false, annotation_storage=:auto, shuffle_annotations=false,
-                  copy_genotypes=(method != "BayesC"),
+                  copy_genotypes=true,
                   storage=:dense)
 * Get marker informtion from a genotype file/matrix. This file needs to be column-wise sorted by marker positions.
 * If `a text file` is provided, the file format should be:
@@ -245,12 +245,12 @@ O3,0,0,2,1,1
   JWAS reads two-bit genotypes from disk in groups and the operating system manages
   file caching. The original spelling `storage=:stream` uses the same reader.
 
-* copy_genotypes=false defaults on for BayesC; other methods default to copying. It adopts
-  `double_precision`; imputation and centering may modify the caller's matrix
-  in place. Set `copy_genotypes=true` to preserve the input or convert precision.
-  QC or relationship-matrix construction may still allocate a replacement. Use
-  `quality_control=false` to avoid the QC filtering copy. This option does not
-  affect file, DataFrame, or packed inputs, which allocate their own storage.
+* `copy_genotypes=true` (default) preserves the supplied matrix and converts its
+  entries to `Float32` or, with `double_precision=true`, to `Float64`. To reuse a
+  writable matrix of the matching precision, set `copy_genotypes=false`.
+  Imputation and centering can then change your matrix and any file backing it.
+  Marker filtering and relationship matrix construction may still allocate a
+  replacement. This option has no effect on file, DataFrame or packed inputs.
 
 """
 function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32,2},Array{Int64,2}, Array{Int32,2}, Array{Any,2}, DataFrames.DataFrame}, G = false;
@@ -270,7 +270,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
                        annotation_storage::Symbol = :auto,
                        shuffle_annotations::Bool = false,
                        multi_trait_sampler::Symbol = :I,
-                       copy_genotypes::Bool = method != "BayesC",
+                       copy_genotypes::Bool = true,
                        storage::Symbol = :dense)
     annotation_storage in (:auto, :dense) ||
         throw(ArgumentError("annotation_storage must be :auto or :dense."))
@@ -385,7 +385,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         obsID     = map(string,string.(1:size(file,1)))
         printstyled("The individual IDs is set to 1,2,...,#observations\n",bold=true)
         if copy_genotypes
-            genotypes = map(data_type, convert(Matrix,file))
+            genotypes = Matrix{data_type}(file)
         else
             eltype(file) === data_type ||
                 error("copy_genotypes=false requires matrix element type $data_type when double_precision=$double_precision; received $(eltype(file)). Set copy_genotypes=true to allow conversion.")

@@ -68,6 +68,7 @@ println()
     # UNIT TESTS (Always run - fast feedback)
     # ========================================================================
     @testset "Unit Tests" begin
+        include(joinpath(@__DIR__, "unit", "test_dense_compatibility.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_shared_memory.jl"))
         include(joinpath(@__DIR__, "unit", "test_model_genotype_isolation.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_residual_modes.jl"))

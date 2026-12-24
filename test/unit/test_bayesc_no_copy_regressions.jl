@@ -2,7 +2,7 @@ using Test, JWAS, DataFrames
 
 function bayesc_revision_fixture(; storage_type=Float32)
     X = storage_type.(repeat([0 0 2 1 0 2; 1 1 1 0 2 1; 2 2 0 2 1 0], 4, 1))
-    global bayesc_revision_genotypes = get_genotypes(X, 1.0; method="BayesC", Pi=0.5,
+    global bayesc_revision_genotypes = get_genotypes(X, 1.0; method="BayesC", copy_genotypes=false, Pi=0.5,
         quality_control=false, double_precision=(storage_type === Float64))
     model = build_model("y = intercept + bayesc_revision_genotypes", 1.0)
     phenotypes = DataFrame(ID=string.(bayesc_revision_genotypes.obsID), y=sin.(1:size(X, 1)))
@@ -63,13 +63,13 @@ end
 
     @testset "Conversion estimate counts unique parents and each destination" begin
         X = reshape(Float32.(1:72), 12, 6)
-        a = get_genotypes(X; method="BayesC", quality_control=false, center=false)
-        b = get_genotypes(X; method="BayesC", quality_control=false, center=false)
+        a = get_genotypes(X; method="BayesC", copy_genotypes=false, quality_control=false, center=false)
+        b = get_genotypes(X; method="BayesC", copy_genotypes=false, quality_control=false, center=false)
         b.genotypes = view(X, 1:8, :)
         b.output_genotypes = view(X, 9:12, :)
         b.MArray = [view(X, :, 1:3), view(X, :, 4:6)]
         Y = Float64.(X)
-        c = get_genotypes(Y; method="BayesC", quality_control=false, center=false,
+        c = get_genotypes(Y; method="BayesC", copy_genotypes=false, quality_control=false, center=false,
             double_precision=true)
         estimate = JWAS.estimate_genotype_precision_conversion([a, b, c])
         @test estimate.retained_bytes == sizeof(X) + sizeof(Y)
@@ -99,7 +99,7 @@ end
             X = T.(repeat([0 2 1; 1 1 0; 2 0 2], 4, 1))
             original = copy(X)
             annotations = reshape(Float64.(1:3), 3, 1)
-            g = get_genotypes(X; method="BayesC", Pi=0.5,
+            g = get_genotypes(X; method="BayesC", copy_genotypes=false, Pi=0.5,
                 double_precision=(T === Float64), center, annotations)
             @test g.genotypes === X
             @test g.nMarkers == 3
@@ -114,7 +114,7 @@ end
         X = Float32.(repeat([0 0 2 2; 1 0 1 2; 2 0 0 2], 4, 1))
         expected = copy(X[:, [1, 3]]) .- 1f0
         annotations = reshape(Float64[0, 0, 1, 1], 4, 1)
-        g = get_genotypes(X; method="BayesC", Pi=0.5, annotations)
+        g = get_genotypes(X; method="BayesC", copy_genotypes=false, Pi=0.5, annotations)
         @test g.genotypes !== X
         @test g.genotypes == expected
         @test g.nMarkers == 2
@@ -123,7 +123,7 @@ end
         @test g.annotations.design_matrix == hcat(ones(2), annotations[[1, 3], :])
     end
 
-    @testset "Matching precision retains default adoption and row sharing" begin
+    @testset "Matching precision retains explicit adoption and automatic row sharing" begin
         fixture = bayesc_revision_fixture()
         @test bayesc_revision_run(fixture) isa AbstractDict
         @test fixture.genotypes.genotypes === fixture.X

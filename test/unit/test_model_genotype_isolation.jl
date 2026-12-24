@@ -218,7 +218,7 @@ end
 
         @testset "Building models never copies the full dense panel" begin
             panel = rand(rng, Float32, 2048, 1024)
-            global reuse_input = get_genotypes(panel, 0.5; quality_control=false, center=false)
+            global reuse_input = get_genotypes(panel, 0.5; quality_control=false, center=false, copy_genotypes=false)
             m1 = make_model(1)
             allocated = @allocated make_model(1)
             @test only(m1.M).genotypes === panel

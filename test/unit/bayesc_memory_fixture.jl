@@ -15,7 +15,7 @@ function bayesc_memory_case(;traits=1,sampler=:I,precision=Float32,mode="ordinar
                                   [0.0,1.0]=>0.15,[1.0,1.0]=>0.20)
     G=traits==1 ? 1.0 : [1.0 0.2;0.2 1.0]
     R=traits==1 ? 1.0 : [1.0 0.1;0.1 1.0]
-    ownership=(!upstream && copying) ? (;copy_genotypes=true) : (;)
+    ownership=upstream ? (;) : (;copy_genotypes=copying)
     alignment=(!upstream && copying) ? (;shared_genotypes=false) : (;)
     run_precision=inherit_run_precision ? (;) : (;double_precision=(precision===Float64))
     global bayesc_memory_genotypes=get_genotypes(X,G;method="BayesC",Pi=pi,

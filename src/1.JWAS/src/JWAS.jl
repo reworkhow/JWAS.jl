@@ -122,6 +122,7 @@ end
             double_precision                = infer_run_double_precision(model),
             fast_blocks                     = false,
             independent_blocks              = false,
+            shared_genotypes                = :auto,
             compute::Symbol                 = :cpu,
             packed_block_size::Int           = 256,
             packed_gram_cache                = nothing,
@@ -186,7 +187,12 @@ end
     `true` can promote genotype matrices to Float64 after the memory precheck; `false` does not downcast existing Float64 matrices.
   * Print out the model information in REPL if `printout_model_info`=true; print out the monte carlo mean in REPL with `printout_frequency`,
     defaulting to `false`.
-  * shared_genotypes=true defaults on for one dense BayesC term in single- or multi-trait analyses with unit weights. Other methods and unsupported model modes keep copying. Set shared_genotypes=false for noncontiguous/repeated rows.
+  * `shared_genotypes=:auto` shares an eligible dense BayesC matrix or contiguous views
+    when training or prediction IDs are in genotype order. JWAS aligns each selection
+    separately and copies irregular or repeated rows as needed. This optimization
+    requires one matching-precision genotype term and unit weights, without single-step
+    or random regression. Use `true` to require sharing or `false` for conventional
+    alignment. The separate `copy_genotypes` option in `get_genotypes` protects input data.
   * BayesC block residual updates use in-place BLAS with multipliers matching the genotype element type; floating-point rounding can change seeded trajectories.
   * If `seed`, defaulting to `false`, is provided, a reproducible sequence of numbers will be generated for random number generation.
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
@@ -229,12 +235,7 @@ function runMCMC(mme::MME,df;
                 big_memory                      = false,
                 double_precision                = infer_run_double_precision(mme),
                 fast_blocks                     = false,
-                shared_genotypes::Bool          = (
-                    mme.M != 0 && length(mme.M) == 1 &&
-                    only(mme.M).method == "BayesC" &&
-                    only(mme.M).storage_mode == :dense && !only(mme.M).isGRM &&
-                    only(mme.M).genotypes isa Matrix{double_precision ? Float64 : Float32} &&
-                    !single_step_analysis && RRM == false && !heterogeneous_residuals),
+                shared_genotypes::Union{Bool,Symbol} = :auto,
                 independent_blocks              = false,
                 compute::Union{Nothing,Symbol}   = nothing,
                 packed_compute::Union{Nothing,Symbol} = nothing,
@@ -300,9 +301,19 @@ function runMCMC(mme::MME,df;
             throw(ArgumentError("compute=:metal requires the optional Metal extension. Install and load Metal on an Apple GPU with Julia 1.10 or later."))
     end
 
-    # Conventional models have no genotype storage to share.
-    shared_genotypes = shared_genotypes && mme.M != 0
-    if shared_genotypes
+    if shared_genotypes === :auto
+        eligible = mme.M != 0 && length(mme.M) == 1 &&
+                   only(mme.M).method == "BayesC" &&
+                   only(mme.M).storage_mode === :dense && !only(mme.M).isGRM &&
+                   only(mme.M).genotypes isa Matrix{double_precision ? Float64 : Float32} &&
+                   !single_step_analysis && RRM == false && !heterogeneous_residuals
+        shared_genotypes = eligible ? :auto : false
+    elseif !(shared_genotypes isa Bool)
+        throw(ArgumentError("shared_genotypes must be :auto, true, or false."))
+    elseif mme.M == 0
+        shared_genotypes = false
+    end
+    if shared_genotypes !== false
         validate_shared_genotypes(mme; single_step_analysis, RRM, double_precision)
     end
 
@@ -498,7 +509,7 @@ function runMCMC(mme::MME,df;
     end
     # initiate Mixed Model Equations and check starting values
     init_mixed_model_equations(mme,df,starting_value)
-    shared_genotypes && !is_unit_weights(mme.invweights) &&
+    shared_genotypes === true && !is_unit_weights(mme.invweights) &&
         error("shared_genotypes=true currently requires unit residual weights to avoid a weighted genotype copy.")
     if mme.M != 0
         for Mi in mme.M
@@ -534,7 +545,7 @@ function runMCMC(mme::MME,df;
             copies_dense_blocks = RRM == false && Mi.storage_mode === :dense &&
                                   mme.MCMCinfo.fast_blocks != false && !uses_dense_block_views(Mi)
             copied_block_bytes = copies_dense_blocks ? est.bytes_X : Int128(0)
-            retained_extra = shared_genotypes ?
+            retained_extra = shared_genotypes !== false ?
                 max(Int128(genotype_storage_report(Mi).backing_matrix_bytes) - est.bytes_X, Int128(0)) : Int128(0)
             geno_name = (Mi.name == false ? "geno" : string(Mi.name))
             if Mi.storage_mode == :stream
@@ -556,7 +567,7 @@ function runMCMC(mme::MME,df;
 
             context_str *= ", marker_moments=$(format_bytes_human(est.bytes_marker_moments))"
             copies_dense_blocks && (context_str *= ", XArray=$(format_bytes_human(copied_block_bytes))")
-            shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
+            shared_genotypes !== false && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
             packed_extra = if Mi.storage_mode === :stream
                 bytes = if metal_extension === nothing && !packed_fast_blocks
                     cpu_ordinary_workspace_bytes(Mi.stream_backend)
