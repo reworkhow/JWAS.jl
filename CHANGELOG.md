@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Use `prepare_packed_genotypes`, `storage=:packed` and `compute=:cpu` or
+  `compute=:metal`. The existing names `prepare_streaming_genotypes`,
+  `storage=:stream` and `packed_compute` still work. Dense CPU remains
+  the default. Existing packed files can be reused without conversion.
+  See [Genotype storage and computation](docs/src/manual/genotype_storage.md).
+
 ## v3.5.0 — 2026-12-23
 
 - Fit two-trait BayesR without annotations using dense genotypes and

@@ -16,11 +16,12 @@ Depth = 2
 
 For method-specific workflows beyond the general setup in this page, see:
 
+- [Genotype storage and computation](genotype_storage.md)
 - [BayesC and BayesR Comparison](bayesc_bayesr_comparison.md)
 - [Annotated BayesC](annotated_bayesc.md)
 - [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md)
 - [Annotated BayesR](annotated_bayesr.md)
-- [BayesR3 Block Strategy](block_bayesc.md)
+- [Fast-block Gibbs sampling](block_bayesc.md)
 
 
 ## Available Models
@@ -222,41 +223,33 @@ The **pedigree data** is read on line 1.
 
 #### Read Genomic Data
 
-```julia
-genotypes  = get_genotypes("genotypes.txt",G,method="BayesC",separator=",",header=true) #G is optional
-```
-
-- link to documentation for [`get_genotypes`](@ref)
-
----
-On line 1, the genomic information is read on line 1 with the genotype file.  and variance `G` (a 3x3 matrix). In Bayesian analysis, the `G` is the mean for the prior assigned for the genomic variance with degree of freedom `df`, defaulting to 4.0. If `G` is not provided, a value is calculated from responses (phenotypes).
-
-Dense loading shown above is the default and primary workflow (`storage=:dense`).
-
-If you want marker annotations to change BayesC prior inclusion probabilities, pass
-`annotations=...` to `get_genotypes`. JWAS automatically prepends an intercept column after
-marker filtering. See [Annotated BayesC](annotated_bayesc.md) for the method description,
-including:
-
-- single-trait dense / `fast_blocks` / streaming annotated BayesC
-- dense and packed 2-trait annotated BayesC with the 4-state joint prior, including
-  `fast_blocks=true` and `multi_trait_sampler=:I|:II|:auto`
-
-For the 2-trait method, including startup `Pi`, supported
-sampler modes, and output interpretation, see
-[Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md).
-
-For very large marker panels, an optional streaming backend is available:
+This example uses the default dense CPU workflow. The optional `G` is the
+prior mean of the genomic covariance matrix, here a 3 × 3 matrix for three
+traits. If you omit it, JWAS derives a value from the phenotypes.
 
 ```julia
-prefix = prepare_streaming_genotypes(\"genotypes.txt\",separator=',',header=true)
-genotypes = get_genotypes(prefix,G,method=\"BayesC\",storage=:stream) #G is optional
+genotypes = get_genotypes("genotypes.txt", G; method="BayesC", separator=',', header=true)
 ```
 
-Streaming mode supports multi-trait BayesC and single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP with
-ordinary sweeps or sequential fast blocks. Use unit residual weights,
-`double_precision=false`, and matching genotype and phenotype IDs in the same order.
+For a large panel of 0/1/2 genotypes, you can prepare a packed file once.
+This optional example uses a separate variable so the rest of the
+three-trait tutorial can continue with the dense matrix.
 
+```julia
+prepare_packed_genotypes("genotypes.txt"; output_prefix="panel")
+packed_genotypes = get_genotypes("panel", G; method="BayesC", storage=:packed)
+close(packed_genotypes)  # Reopen "panel" whenever you need it.
+```
+
+Packed storage requires one phenotype record per individual in genotype
+order, unit residual weights and Float32 precision. For complete examples
+on CPU and Apple GPU, see [Genotype storage and computation](genotype_storage.md).
+
+Pass `annotations=...` to [`get_genotypes`](@ref) to model BayesC prior
+inclusion probabilities with marker annotations. JWAS adds the intercept
+after filtering. See [Annotated BayesC](annotated_bayesc.md) and
+[Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md) for the
+single-trait and two-trait methods.
 
 ## Step 3: Build Model Equations
 
@@ -475,7 +468,7 @@ genotype term and trait. For two traits, use
 `GWAS(model, "map.csv", first_file, second_file; genetic_correlation=true)`.
 The model and sorted map must identify every retained marker exactly once.
 Additional map rows removed during QC are ignored. For packed genotypes,
-keep the model's streaming backend open for the window analysis.
+keep the model's packed genotype reader open for the window analysis.
 
 `read_marker_effects(file)` returns the full draws-by-markers matrix, which
 can be much larger than the file. Draw and column numbers are one-based.
@@ -533,9 +526,9 @@ check includes them, and metadata reports their estimated size separately
 as `estimated_marker_parameter_bytes`. Allow additional space for other
 outputs such as breeding values, summaries and a new Gram cache.
 
-For large marker panels, `runMCMC(...; fast_blocks=...)` enables the generalized BayesR3 strategy for supported model paths. `fast_blocks` can be `true`, a numeric block size, or explicit block starts such as `[1, 501, 975]`. The default block mode is the exact sequential sweep. Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism. See [BayesR3 Block Strategy](block_bayesc.md) for algorithm details and speed/memory tradeoffs.
-For standard original BayesC (`fast_blocks=false`) at very large `N` and `P`, see [Handling Large Genotype Data Without Loading the Full Matrix into Memory](large_genotype_data_streaming.md) for memory/speed tradeoffs across storage approaches.
-For API details and benchmarks, see the [Streaming Genotype Backend](streaming_genotype_backend.md).
+For large marker panels, `runMCMC(...; fast_blocks=...)` enables the generalized BayesR3 strategy for supported model paths. `fast_blocks` can be `true`, a numeric block size, or explicit block starts such as `[1, 501, 975]`. The default block mode is the exact sequential sweep. Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism. See [Fast-block Gibbs sampling](block_bayesc.md) for algorithm details and speed/memory tradeoffs.
+For large panels, see [Memory and I/O for large genotype panels](large_genotype_data_streaming.md)
+and the [packed genotype reference](streaming_genotype_backend.md).
 For complete SEM usage, reference behavior, and implementation notes, see [SEM: Beginner to Advanced](sem.md).
 
 ---
@@ -614,4 +607,4 @@ Below is a list of files containing MCMC samples for variables of interest.
 |MCMC_samples_residual_variance.txt                  |  MCMC samples from the posterior distribution of residual variance-covariance for all traits |
 |MCMC_samples_y1.dam.txt                             | MCMC samples from the posterior distribution of dam effect for y1|
 |MCMC_samples_y1.ID_y2.ID_y3.ID_y1.dam_variances.txt | MCMC samples from the posterior distribution of variance-covariance between y1_ID, y2_ID, y3_ID, y1_dam|
-|MCMC_samples_y2.x2_y3.x2_variances.txt              | MCMC samples from the posterior distribution of variance-covariance between y2_x2 and y3_x2| 
+|MCMC_samples_y2.x2_y3.x2_variances.txt              | MCMC samples from the posterior distribution of variance-covariance between y2_x2 and y3_x2|

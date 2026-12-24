@@ -2,9 +2,9 @@
 ![JWAS](assets/JWAS.png)
 
 JWAS is a Julia software platform for analyses of univariate and multivariate Bayesian mixed effects models. These models support
-routine single-trait and multi-trait genomic prediction and genome-wide association studies using complete, streaming, and incomplete
+routine single-trait and multi-trait genomic prediction and genome-wide association studies using complete and incomplete
 genomic data workflows. JWAS provides Bayesian whole-genome methods including shrinkage estimation, variable selection, annotation-aware
-marker priors, and dense or block genotype workflows. The features of JWAS include:
+marker priors, and dense or packed genotype storage. The features of JWAS include:
 
 * Univariate (single-trait) analysis
 * Multivariate (multi-trait) analysis  
@@ -21,13 +21,13 @@ marker priors, and dense or block genotype workflows. The features of JWAS inclu
   - Complete genomic data                                      		
   - Incomplete genomic data (single-step)
   - Dense genotype matrices
-  - Streaming genotype storage for large marker panels
+  - [Packed genotypes on CPU or Apple GPU](manual/genotype_storage.md) for large marker panels
   - Exact fast-block sampling with `fast_blocks`
   - Approximate independent block sampling with `independent_blocks=true`
 * Bayesian whole-genome marker models
   - BayesA, BayesB, BayesC, and BayesR workflows
   - Annotated BayesC and Annotated BayesR
-  - Dense 2-trait Annotated BayesC
+  - Dense and packed two-trait Annotated BayesC
 
 
 ## Supporting and Citing
@@ -62,6 +62,10 @@ Depth = 3
 Pages = [
   "manual/getstarted.md",
   "manual/workflow.md",
+  "manual/genotype_storage.md",
+  "manual/streaming_genotype_backend.md",
+  "manual/streaming_genotype_walkthrough.md",
+  "manual/large_genotype_data_streaming.md",
   "manual/binary_marker_effects.md",
   "manual/bayesc_bayesr_comparison.md",
   "manual/annotated_bayesc.md",
@@ -70,9 +74,6 @@ Pages = [
   "manual/block_bayesc.md",
   "manual/prototype_to_production_benchmarking.md",
   "manual/memory_usage.md",
-  "manual/large_genotype_data_streaming.md",
-  "manual/streaming_genotype_backend.md",
-  "manual/streaming_genotype_walkthrough.md",
   "manual/public.md",
   "manual/internals.md",
 ]

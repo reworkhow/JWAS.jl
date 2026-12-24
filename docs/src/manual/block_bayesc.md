@@ -1,4 +1,4 @@
-# BayesR3 Block Strategy in JWAS (`fast_blocks`)
+# Fast-block Gibbs sampling
 
 JWAS adopts and generalizes the BayesR3 computational strategy for block marker sampling. On this page, that strategy means three operations: constructing a block right-hand side (RHS), performing repeated conditional marker updates through the block Gram matrix, and reconciling the global corrected phenotype / residual when leaving the block.
 
@@ -45,11 +45,12 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
 
 ### Quick Semantics Checklist
 
-- `fast_blocks=true` chooses `block_size = floor(sqrt(nObs))`; numeric `fast_blocks=<block_size>` uses the requested fixed size. In the current implementation, a numeric block size should be less than `nMarkers` because chain-length scaling indexes the second block start.
+- `fast_blocks=true` chooses `block_size = floor(sqrt(nObs))`. A numeric `fast_blocks` selects a fixed width. Either width must produce at least two blocks.
 - An explicit `fast_blocks=[...]` vector contains ordered marker start positions, not block lengths. The positions must be sorted, unique, start at `1`, and stay within `1:nMarkers`. In the current marker order, each position starts a contiguous block, so the vector can define unequal block sizes. Explicit starts use full-sweep semantics: one outer MCMC iteration sweeps every supplied block, and JWAS does not rescale `chain_length`.
 - `independent_blocks=false` is the default exact sequential schedule: JWAS refreshes the global corrected phenotype / residual after each block. `independent_blocks=true` instead freezes the sweep-level residual, updates blocks with Julia threads, and merges their deltas after a barrier; this parallel schedule is approximate unless off-block weighted genotype crossproducts (`X_b' W X_c` for `b != c`) are zero.
-- Single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP support sequential fast blocks
-  with `storage=:stream` on CPU or Metal. See the [Streaming Genotype Backend](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
+- All [supported packed models](streaming_genotype_backend.md#Supported-Scope)
+  can use sequential fast blocks on CPU or Metal. Keep `independent_blocks=false`
+  for packed genotypes.
 - On servers, set `OPENBLAS_NUM_THREADS=1` when using Julia threads (for example, with `independent_blocks=true`) to avoid nested BLAS oversubscription.
 
 ### Supported Sampler Paths
@@ -67,6 +68,51 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
   independent blocks use a shared 16-state prior without annotations and
   SNP-specific priors [with annotations](annotated_bayesr.md#Two-trait-fast-blocks).
 - In multi-trait BayesA/B/C with `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
+
+## Reusing packed block cross-products
+
+Use `packed_gram_cache` only for repeated fits with `storage=:packed` and
+fast blocks. It is optional. By default JWAS computes the within-block
+cross-products (Gram matrices) in RAM for each fit. A file path lets
+JWAS save these matrices on the first fit and reload them on later fits.
+The genotype file remains separate. The matrices still occupy RAM during
+sampling, even when loaded from disk.
+
+For example, start with the [prepared cattle panel](streaming_genotype_backend.md)
+and a phenotype table with matching IDs in genotype order. Build a fresh
+model for each fit.
+
+```julia
+using JWAS
+
+geno = get_genotypes("cattle", 1.0; method="BayesC", storage=:packed)
+model = build_model("trait1 = intercept + geno", 1.0)
+out = runMCMC(model, phenotypes;
+              compute=:cpu, fast_blocks=true,
+              packed_gram_cache="cattle.gram",
+              chain_length=100_000, output_samples_frequency=1,
+              outputEBV=false, output_heritability=false,
+              output_marker_effect_samples=false, seed=314)
+close(model)
+close(geno)
+```
+
+The CPU decodes one block into a reusable Float32 matrix. BLAS computes
+the cross-products and residual projections. On Apple silicon, load
+`Metal` and set `compute=:metal` to decode, project and update residuals
+on the GPU. Both devices use the same sequential schedule and draw
+effects on the CPU. Float32 rounding can differ across devices.
+
+The cache can be shared across devices, methods, seeds and aligned
+phenotypes when the packed file, centering data, marker norms and block
+boundaries match. JWAS checks each Gram diagonal against the marker's
+stored sum of squares. An incompatible or damaged cache raises an error
+and remains on disk. Choose a new path to rebuild it, including when
+upgrading from a cache older than format 4.
+
+The Float32 matrices occupy `4 * sum(s_i^2)` bytes for block widths `s_i`.
+For one million markers in 1,000-SNP blocks, that is about 4 GB in RAM
+and, if saved, another 4 GB on disk.
 
 ## Single-Trait BayesC Example: Without Blocks
 
@@ -111,6 +157,11 @@ In the current JWAS code:
 - for `fast_blocks=true` or numeric `fast_blocks`, inner repeats are set to `nreps = block_size`;
 - for `fast_blocks=true` or numeric `fast_blocks`, outer `chain_length` is reduced by approximately `block_size`;
 - for explicit block starts, one MCMC iteration means one full sweep over the supplied blocks and JWAS does not rescale `chain_length`.
+
+For packed fits with automatic or numeric widths, the number of outer
+passes is `div(chain_length, block_size)`. Both `burnin` and
+`output_samples_frequency` count outer passes. Choose a sample frequency
+no larger than the number of passes remaining after burn-in.
 
 This keeps effective marker-update work on a similar scale while moving much of the per-marker work from `nObs`-length operations to `block_size`-length operations.
 The explicit block-start form uses sweep semantics because user-provided LD or pedigree-informed blocks can have different sizes.
@@ -342,7 +393,7 @@ Use:
 
 ### Memory formulas
 
-Current block implementation (after removing persistent `XRinvArray`) stores:
+For dense genotypes, JWAS keeps the following arrays in memory.
 
 - dense `X`: `N*P` values
 - block Gram matrices `XpRinvX`: `sum_i s_i^2` values

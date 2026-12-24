@@ -50,7 +50,7 @@ select true. Thus, for a Float64 matrix, set double_precision=true at import and
 omit it from runMCMC; supported shared views can retain the imported parent
 without a precision-conversion copy.
 
-Models without genotype terms retain false as the default. Streaming genotype
+Models without genotype terms retain false as the default. Packed genotype
 storage uses Float32 and also selects false. Models with a mixture of Float32
 and Float64 genotype terms require an explicit double_precision choice rather
 than an implicit conversion.

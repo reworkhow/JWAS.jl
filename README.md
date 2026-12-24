@@ -13,6 +13,7 @@ JWAS.jl is an open-source software tool written in Julia for Bayesian multiple r
 * **Discussion group**: [available here](https://groups.io/g/qtlrocks)
 * **Installation**: at the Julia REPL, `using Pkg; Pkg.add("JWAS")`
 * **Documentation**: [manual and workflow guidance](http://reworkhow.github.io/JWAS.jl/latest/)
+* **Genotype storage** — [Dense CPU, packed CPU and packed Apple GPU examples](docs/src/manual/genotype_storage.md)
 * **Examples**: [available on the JWAS wiki](https://github.com/reworkhow/JWAS.jl/wiki)
 * **Authors**: [Hao Cheng](https://qtl.rocks), [Tianjing Zhao](https://animalscience.unl.edu/faculty-staff/tianjing-zhao), [Rohan Fernando](http://www.ans.iastate.edu/people/rohan-fernando), [Dorian Garrick](http://www.massey.ac.nz/massey/expertise/profile.cfm?stref=600130)
 

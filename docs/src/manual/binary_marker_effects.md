@@ -50,7 +50,7 @@ windows = GWAS(model, demo("map.txt"), file; window_size="1 Mb")
 `GWAS(file)` reports the fraction of saved draws with a nonzero effect
 for each SNP. Window GWAS also needs the genotypes and a map sorted by
 chromosome and position. Include every retained marker ID exactly once.
-For packed genotypes, keep the model's streaming backend open.
+For packed genotypes, keep the model's packed genotype reader open.
 
 For large files, process one draw at a time. This example counts nonzero
 effects in each draw and then shows how to create a text copy.
