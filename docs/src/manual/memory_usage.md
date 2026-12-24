@@ -1,6 +1,13 @@
 # Memory Usage (BayesA/B/C Marker Paths)
 
-This page summarizes memory usage for JWAS marker samplers, with emphasis on the non-block path (`fast_blocks=false`) and how block mode changes memory requirements.
+The estimates below describe the dense genotype matrix used by the marker
+sampler and its working arrays. Budget separately for your raw input
+matrix if you retain it after the default `copy_genotypes=true` import.
+With `shared_genotypes=:auto`, a view keeps its full parent matrix alive,
+and a noncontiguous selection can allocate a separate matrix. See
+[BayesC shared genotype memory](bayesc_shared_memory.md) for examples
+and [Memory and I/O for large genotype panels](large_genotype_data_streaming.md)
+for packed files.
 
 ## Notation
 

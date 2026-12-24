@@ -13,7 +13,7 @@ Use this guideline when any of the following is true:
 
 - a new method is being added to JWAS from demo or prototype code
 - a reference implementation exists in another language and JWAS needs parity checks
-- a new backend is being added, such as streaming, block updates, annotations, or a new data representation
+- a new backend is being added, such as packed genotypes, block updates, annotations, or a new data representation
 - an existing method is being refactored and you need to show behavior did not change
 - a short benchmark result looks suspicious and you need to decide whether it is a bug or Monte Carlo noise
 
@@ -241,7 +241,7 @@ Scale benchmarks should answer questions like:
 
 - does runtime scale linearly or superlinearly with markers?
 - how much memory does dense mode require?
-- when should streaming or blocks be preferred?
+- when should packed genotypes be preferred?
 
 ## Recommended Workflow
 
@@ -254,7 +254,7 @@ Write down exactly what is being productionized.
 Examples:
 
 - single-trait dense BayesR
-- streaming BayesC with unit weights
+- packed BayesC with unit weights
 - annotated BayesC with marker-specific inclusion priors
 
 Also write down what is **not** in scope yet. This keeps the benchmark honest.

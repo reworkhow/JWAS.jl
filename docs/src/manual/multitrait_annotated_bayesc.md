@@ -15,7 +15,7 @@ single-trait method is described in [Annotated BayesC](annotated_bayesc.md).
 ## Support Boundaries
 
 Annotated multi-trait BayesC requires exactly two traits and `constraint=false`.
-Use `storage=:dense` for dense inputs or `storage=:stream` for packed inputs.
+Use `storage=:dense` for dense inputs or `storage=:packed` for packed inputs.
 Both support ordinary sweeps and sequential fast blocks. Dense inputs also
 support the optional approximate independent-block sweep.
 
@@ -66,12 +66,12 @@ nonempty regression of the three-step tree.
 - JWAS prepends an intercept column automatically after filtering. Users should not include an intercept column.
 - Annotation columns must be non-constant and not perfectly collinear after JWAS adds the intercept.
 
-For packed fits, prepare the file with `prepare_streaming_genotypes` and pass its
-prefix to `get_genotypes(prefix, G; storage=:stream, method="BayesC", annotations)`.
+For packed fits, prepare the file with `prepare_packed_genotypes` and pass its
+prefix to `get_genotypes(prefix, G; storage=:packed, method="BayesC", annotations)`.
 Use unit observation weights and one phenotype row per genotype in the same
 order. Each row needs a phenotype for at least one fitted trait. The joint
 missing-phenotype sampler handles missing values for the other trait. See
-the [streaming guide](streaming_genotype_backend.md) for CPU and Metal options
+the [genotype storage guide](genotype_storage.md) for CPU and Metal options
 and memory use.
 
 ## Startup Behavior
@@ -147,7 +147,7 @@ The fast-block sweep also supports explicit block starts, for example
 `fast_blocks=[1, 501, 975]`. `independent_blocks=false` is the default exact
 sequential block sweep. Set `independent_blocks=true` only when you intentionally
 want the approximate independent-block mode for block-level thread parallelism.
-See [BayesR3 Block Strategy](block_bayesc.md) for the statistical assumption and server
+See [Fast-block Gibbs sampling](block_bayesc.md) for the statistical assumption and server
 threading guidance.
 
 ## Example

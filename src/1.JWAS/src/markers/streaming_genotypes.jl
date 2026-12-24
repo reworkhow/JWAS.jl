@@ -4,7 +4,7 @@ import SHA
     Packed2BitBackend
 
 Streaming backend for marker-major 2-bit packed genotypes used by
-`storage=:stream` in `get_genotypes`.
+`storage=:packed` in `get_genotypes`.
 """
 mutable struct Packed2BitBackend
     prefix::String
@@ -125,7 +125,7 @@ end
 @inline function _parse_genotype_token(token::AbstractString, missing_value32::Float32, missing_value::Real)
     token_stripped = strip(token)
     if isempty(token_stripped)
-        error("Empty genotype value is not supported in storage=:stream MVP.")
+        error("Empty genotype value is not supported in storage=:packed.")
     end
 
     first_byte = codeunit(token_stripped, 1)
@@ -135,7 +135,7 @@ end
         tryparse(Float32, token_stripped)
     end
     if parsed === nothing
-        error("Non-numeric genotype value '$token_stripped' is not supported in storage=:stream MVP.")
+        error("Non-numeric genotype value '$token_stripped' is not supported in storage=:packed.")
     end
     value = parsed::Float32
 
@@ -145,7 +145,7 @@ end
     if value == 0.0f0 || value == 1.0f0 || value == 2.0f0
         return (value, false)
     end
-    error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
+    error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:packed.")
 end
 
 @inline function _pack_genotype!(packed_row, marker, value, is_missing)
@@ -294,7 +294,7 @@ function _check_streaming_disk_guard!(output_dir::AbstractString,
         required_total = required_output_bytes + required_temp_bytes
         threshold = floor(Int128, avail_out * disk_guard_ratio)
         if required_total > threshold
-            error("Insufficient disk for streaming conversion (same filesystem).\n" *
+            error("Insufficient disk for packed genotype conversion (same filesystem).\n" *
                   "required (output + temp): $(required_total) bytes\n" *
                   "available: $(avail_out) bytes\n" *
                   "threshold via disk_guard_ratio=$(disk_guard_ratio): $(threshold) bytes\n" *
@@ -306,7 +306,7 @@ function _check_streaming_disk_guard!(output_dir::AbstractString,
     threshold_out = floor(Int128, avail_out * disk_guard_ratio)
     threshold_tmp = floor(Int128, avail_tmp * disk_guard_ratio)
     if required_output_bytes > threshold_out || required_temp_bytes > threshold_tmp
-        error("Insufficient disk for streaming conversion (separate filesystems).\n" *
+        error("Insufficient disk for packed genotype conversion (separate filesystems).\n" *
               "required output: $(required_output_bytes) bytes; available output: $(avail_out) bytes; threshold: $(threshold_out) bytes\n" *
               "required temp: $(required_temp_bytes) bytes; available temp: $(avail_tmp) bytes; threshold: $(threshold_tmp) bytes\n" *
               "Try a larger tmpdir/output path, reduce data size, or lower disk_guard_ratio.")
@@ -410,7 +410,7 @@ function _scan_streaming_stats!(file::AbstractString,
 
     selected = quality_control ? findall(keep) : collect(1:nmarkers)
     if isempty(selected)
-        error("No markers remain after streaming genotype quality control.")
+        error("No markers remain after packed genotype quality control.")
     end
 
     marker_kept = marker_ids[selected]
@@ -700,11 +700,12 @@ function _retire_packed_generation(prefix, old)
     for (key, suffix) in _PACKED_FILES
         get(old, key, "") == previous * suffix || return
     end
+    retire_auto_grams(previous * ".jgb2")
     for (_, suffix) in _PACKED_FILES
         rm(previous * suffix; force=true)
     end
     rm(previous * ".meta"; force=true)
-    rm(directory; force=true)
+    isempty(readdir(directory)) && rm(directory; force=true)
 end
 
 function _replace_packed_manifest(src, dst)
@@ -845,7 +846,7 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
             elseif v == 2f0
                 n2 += 1
             else
-                error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:stream MVP.")
+                error("Only 0/1/2 genotypes (and missing_value=$missing_value) are supported in storage=:packed.")
             end
         end
 
@@ -865,7 +866,7 @@ function _prepare_streaming_genotypes_dense!(file::AbstractString,
 
     selected = quality_control ? findall(keep) : collect(1:nMarkersAll)
     if isempty(selected)
-        error("No markers remain after streaming genotype quality control.")
+        error("No markers remain after packed genotype quality control.")
     end
 
     markerID = marker_ids_all[selected]
@@ -1004,21 +1005,33 @@ function _prepare_streaming_genotypes_lowmem!(file::AbstractString,
 end
 
 """
-    prepare_streaming_genotypes(file::AbstractString;
-                                output_prefix=nothing,
-                                separator=',',
-                                header=true,
-                                missing_value=9.0,
-                                quality_control=true,
-                                MAF=0.01,
-                                center=true,
-                                conversion_mode=:lowmem,
-                                auto_dense_max_bytes=2^30,
-                                tmpdir=nothing,
-                                cleanup_temp=true,
-                                disk_guard_ratio=0.9)
+    prepare_packed_genotypes(file::AbstractString;
+                             output_prefix=nothing,
+                             separator=',',
+                             header=true,
+                             missing_value=9.0,
+                             quality_control=true,
+                             MAF=0.01,
+                             center=true,
+                             conversion_mode=:lowmem,
+                             auto_dense_max_bytes=2^30,
+                             tmpdir=nothing,
+                             cleanup_temp=true,
+                             disk_guard_ratio=0.9)
 
-Convert a dense text genotype file to a marker-major 2-bit packed backend.
+Pack a text file of 0/1/2 genotypes and missing calls into a reusable two-bit file.
+The first column contains individual IDs. Use the same prefix in later analyses.
+
+```julia
+prepare_packed_genotypes("genotypes.csv"; output_prefix="cattle")
+geno = get_genotypes("cattle"; method="BayesC", storage=:packed)
+```
+
+The function returns the absolute prefix for use in scripts. With no
+`output_prefix`, JWAS replaces the input extension with `_stream` for
+compatibility. The name `prepare_streaming_genotypes` remains an alias.
+All conversion modes produce the same file-backed format.
+
 CSV fields may use double quotes. Double a literal quote inside a quoted ID.
 Each record must fit on one line, including the individual and marker IDs.
 The returned prefix and its `.meta` manifest identify the current generation.
@@ -1036,19 +1049,19 @@ Low-memory conversion options:
 - `disk_guard_ratio`: fail fast when estimated required bytes exceed
   `disk_guard_ratio * available_bytes`.
 """
-function prepare_streaming_genotypes(file::AbstractString;
-                                     output_prefix=nothing,
-                                     separator=',',
-                                     header=true,
-                                     missing_value=9.0,
-                                     quality_control=true,
-                                     MAF=0.01,
-                                     center=true,
-                                     conversion_mode=:lowmem,
-                                     auto_dense_max_bytes=2^30,
-                                     tmpdir=nothing,
-                                     cleanup_temp=true,
-                                     disk_guard_ratio=0.9)
+function prepare_packed_genotypes(file::AbstractString;
+                                  output_prefix=nothing,
+                                  separator=',',
+                                  header=true,
+                                  missing_value=9.0,
+                                  quality_control=true,
+                                  MAF=0.01,
+                                  center=true,
+                                  conversion_mode=:lowmem,
+                                  auto_dense_max_bytes=2^30,
+                                  tmpdir=nothing,
+                                  cleanup_temp=true,
+                                  disk_guard_ratio=0.9)
     output_prefix = output_prefix === nothing ? splitext(file)[1] * "_stream" : string(output_prefix)
     prefix_abs = abspath(output_prefix)
 
@@ -1077,9 +1090,12 @@ function prepare_streaming_genotypes(file::AbstractString;
         end
     end
 
-    printstyled("Streaming genotype files are created with prefix $(prefix_abs).\n", bold=false, color=:green)
+    printstyled("Packed genotype files created with prefix $(prefix_abs).\n", bold=false, color=:green)
     return prefix_abs
 end
+
+# One function and help entry for both spellings.
+const prepare_streaming_genotypes = prepare_packed_genotypes
 
 function _validate_packed_manifest(meta)
     version = get(meta, "version", "1")
@@ -1151,7 +1167,7 @@ Version 2 verifies the payload and sidecars with a bounded-memory SHA-256 scan.
 function load_streaming_backend(path::AbstractString)
     prefix = _resolve_streaming_prefix(abspath(path))
     meta_path = prefix * ".meta"
-    isfile(meta_path) || error("Streaming manifest is not found: $meta_path")
+    isfile(meta_path) || error("Packed genotype manifest not found at $meta_path. Pass the output prefix from prepare_packed_genotypes.")
     meta = _read_streaming_manifest(meta_path)
     try
         return _load_streaming_generation(prefix, meta)
@@ -1180,10 +1196,10 @@ function _load_streaming_generation(prefix, meta)
     has_nMarkersAll = haskey(meta, "nMarkersAll")
     has_selected_path = !isempty(selected_path)
     if has_nMarkersAll != has_selected_path
-        error("Streaming backend metadata is inconsistent. Rebuild the backend with prepare_streaming_genotypes.")
+        error("Packed genotype metadata is inconsistent. Rebuild the files with prepare_packed_genotypes.")
     end
     if has_selected_path && !isfile(selected_path)
-        error("Streaming backend selected-marker metadata is missing. Rebuild the backend with prepare_streaming_genotypes.")
+        error("Packed selected-marker metadata is missing. Rebuild the files with prepare_packed_genotypes.")
     end
     has_raw_marker_mapping = has_nMarkersAll && has_selected_path
     nMarkersAll = has_nMarkersAll ? parse(Int, meta["nMarkersAll"]) : nMarkers

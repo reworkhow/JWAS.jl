@@ -1,56 +1,107 @@
-# BayesR3 Block Strategy in JWAS (`fast_blocks`)
+# Fast-block Gibbs sampling
 
-JWAS adopts and generalizes the BayesR3 computational strategy for block marker sampling. On this page, that strategy means three operations: constructing a block right-hand side (RHS), performing repeated conditional marker updates through the block Gram matrix, and reconciling the global corrected phenotype / residual when leaving the block.
+Use `fast_blocks` in `runMCMC` to update markers in groups. JWAS reuses
+the cross-products of markers within each block for several updates,
+then updates the full residual once when leaving the block. This is the
+default sequential schedule. It generalizes the
+[BayesR3 method](https://www.nature.com/articles/s42003-022-03624-1)
+to several marker models.
 
-This terminology describes a shared computational strategy. JWAS uses it for
-single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, as well as the
-annotated and multi-trait paths listed below.
+## Chain length and saved draws
 
-The default execution schedule remains an exact sequential block sweep. The explicit `independent_blocks=true` option instead selects an approximate parallel schedule.
-For detailed non-block vs block memory accounting, see [Memory Usage](memory_usage.md).
+**Check the number of saved draws before a long run.** One actual
+MCMC pass visits every block once. Automatic and fixed block sizes
+reduce the number of passes to account for repeated updates inside
+each block. Both `burnin` and `output_samples_frequency` count actual
+passes.
 
-[BayesR3 paper (Methods)](https://www.nature.com/articles/s42003-022-03624-1)
+For example, suppose a panel has 50,000 individuals and 1,000,000 SNPs
+after quality control. Use the automatic block size and retain a draw
+on every pass after burn-in.
 
-## Four Independent Choices
+```julia
+out = runMCMC(model, phenotypes; fast_blocks=true,
+              chain_length=100_000, burnin=100, output_samples_frequency=1)
+```
 
-- **Statistical model:** The chosen method determines the prior and conditional marker-sampling logic.
-- **Block partition:** `fast_blocks` determines which markers are grouped for the block linear algebra. JWAS can choose a size, use a requested fixed size, or use explicit contiguous blocks.
-- **Repeat policy:** the sampler determines how many conditional marker-update passes are performed while a block RHS and Gram matrix are active.
-- **Execution schedule:** `independent_blocks=false` updates blocks sequentially and reconciles the global residual after each block; `independent_blocks=true` updates blocks from a frozen sweep-level residual and merges their changes after a barrier.
+Before sampling, JWAS prints the schedule.
 
-Changing the statistical model from BayesR to BayesC changes its prior and conditional sampling details, but not the core block RHS, Gram-matrix update, and block-exit residual-reconciliation strategy. Likewise, changing the block partition does not by itself select the independent-block approximation; only `independent_blocks=true` changes the inter-block execution schedule.
+```text
+Fast-block Gibbs sampling
+Block size                          223 (automatic)
+Number of blocks                               4485
+Block schedule                           Sequential
+Requested chain length                       100000
+Actual MCMC passes                              448
+Burn-in passes                                  100
+Post-burn-in passes                             348
+Output sampling frequency                         1
+Saved posterior draws                           348
+Actual MCMC passes = floor(100000 / 223) = 448
+Burn-in and output sampling frequency count actual MCMC passes.
+```
 
-## User-Defined Unequal Blocks
+JWAS rounds down the square root of 50,000 to get a width of 223.
+The last of the 4,485 blocks contains 68 SNPs. After discarding 100
+of the 448 passes, JWAS has 348 passes left. The number of draws is
+`div(passes - burnin, output_samples_frequency)`.
 
-Users may choose block boundaries using scientific information about LD, recombination, IBD, pedigree information, or genomic regions. These user-defined blocks do not need to have equal sizes.
+!!! warning "The default interval can leave very few draws"
+    The default interval uses the requested chain length. For a request
+    of 100,000 it is 100, so omitting `output_samples_frequency=1` above
+    would leave only **3 draws**. JWAS warns when a fast-block schedule
+    retains 1 to 9 draws, even if `printout_model_info=false` hides the
+    schedule. It rejects a schedule with no draws. Reduce the interval
+    to save more often or increase `chain_length` to run more passes.
 
-The current API accepts ordered block start positions, so every block is contiguous in the current marker order. Arbitrary non-contiguous marker membership is not currently supported.
-
-Grouping strongly coupled markers in the same block can improve computational locality or mixing per unit of computation. This does not guarantee better convergence: mixing and convergence depend on posterior correlations, block sizes, boundaries, and the repeat policy.
+The count refers to draws used for posterior summaries. You can save
+[marker-effect traces less frequently](workflow.md#Posterior-draws-and-marker-traces)
+without changing that count. For memory requirements, see
+[Memory Usage](memory_usage.md).
 
 ## Configuration and Supported Paths
 
-Block updates are enabled with:
+For the same example with `chain_length=100_000`, the choice of block
+boundaries determines how many passes JWAS runs.
+
+| `fast_blocks` | Grouping | Actual MCMC passes |
+| --- | --- | --- |
+| `false` (default) | Ordinary marker sweep | 100,000 |
+| `true` | Automatic width of 223 | 448 |
+| `200` | Fixed width of 200 | 500 |
+| `collect(1:200:1_000_000)` | Explicit starts every 200 SNPs | 100,000 |
+
+Automatic and numeric widths must create at least two blocks. For
+**explicit starts**, JWAS uses `chain_length` directly as the number of
+passes, even when the supplied blocks have equal widths. The screen
+shows `Block boundaries` and `User-defined starts`. The separate random
+regression sampler also uses the requested chain length directly.
+
+### User-defined unequal blocks
+
+To define blocks from linkage disequilibrium (LD) or other genomic
+information, supply the **first marker index** of each block in the
+marker order after filtering. Start at 1 and use strictly increasing
+indices within the panel. The last block ends at the last marker.
+Convert physical coordinates to indices before passing them to JWAS.
+
+For a separate panel with 2,000 SNPs, the following four blocks cover
+markers 1–500, 501–974, 975–1,599 and 1,600–2,000.
 
 ```julia
-out = runMCMC(model, phenotypes; fast_blocks=true)
-# or provide a fixed block size
-out = runMCMC(model, phenotypes; fast_blocks=64)
-# or provide explicit marker block starts
-out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600])
-# or opt into the approximate independent-block mode
-out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
-              independent_blocks=true)
+ld_starts = [1, 501, 975, 1600]
+out = runMCMC(model, phenotypes; fast_blocks=ld_starts,
+              chain_length=500, burnin=100, output_samples_frequency=1)
 ```
 
-### Quick Semantics Checklist
-
-- `fast_blocks=true` chooses `block_size = floor(sqrt(nObs))`; numeric `fast_blocks=<block_size>` uses the requested fixed size. In the current implementation, a numeric block size should be less than `nMarkers` because chain-length scaling indexes the second block start.
-- An explicit `fast_blocks=[...]` vector contains ordered marker start positions, not block lengths. The positions must be sorted, unique, start at `1`, and stay within `1:nMarkers`. In the current marker order, each position starts a contiguous block, so the vector can define unequal block sizes. Explicit starts use full-sweep semantics: one outer MCMC iteration sweeps every supplied block, and JWAS does not rescale `chain_length`.
-- `independent_blocks=false` is the default exact sequential schedule: JWAS refreshes the global corrected phenotype / residual after each block. `independent_blocks=true` instead freezes the sweep-level residual, updates blocks with Julia threads, and merges their deltas after a barrier; this parallel schedule is approximate unless off-block weighted genotype crossproducts (`X_b' W X_c` for `b != c`) are zero.
-- Single-trait BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP support sequential fast blocks
-  with `storage=:stream` on CPU or Metal. See the [Streaming Genotype Backend](streaming_genotype_backend.md#Fast-blocks-with-a-reusable-Gram-cache).
-- On servers, set `OPENBLAS_NUM_THREADS=1` when using Julia threads (for example, with `independent_blocks=true`) to avoid nested BLAS oversubscription.
+By default, the next block sees the residual updated by the previous
+block. On supported dense models, adding `independent_blocks=true`
+selects an approximate schedule in which all blocks use the residual
+from the start of the pass. This changes the sampler even with one
+Julia thread. See [Exact sequential blocks vs independent blocks](#Exact-Sequential-Blocks-vs-Independent-Blocks)
+for the assumptions behind this choice. All
+[supported packed models](streaming_genotype_backend.md#Supported-Scope)
+use the sequential schedule on CPU or Metal.
 
 ### Supported Sampler Paths
 
@@ -67,6 +118,63 @@ out = runMCMC(model, phenotypes; fast_blocks=[1, 501, 975, 1600],
   independent blocks use a shared 16-state prior without annotations and
   SNP-specific priors [with annotations](annotated_bayesr.md#Two-trait-fast-blocks).
 - In multi-trait BayesA/B/C with `Mi.G.constraint == true`, JWAS uses `megaBayesABC!` (non-block path).
+
+## Reusing packed block cross-products
+
+With packed genotypes and fast blocks, JWAS automatically saves the
+within-block cross-products (Gram matrices) on disk. The first fit
+computes them. Later fits with the same panel and block boundaries
+can load them and skip that work. The matrices still occupy RAM during
+sampling. The default has no effect on dense fits or ordinary sweeps.
+
+| `runMCMC` option | When to use it |
+| --- | --- |
+| `packed_gram_cache=:auto` (default) | Let JWAS choose a file, check free space and reuse compatible matrices |
+| `packed_gram_cache=nothing` | Compute in memory on every fit, with no cache reads or writes |
+| `packed_gram_cache="cattle.gram"` | Choose a specific file, for example on a scratch disk, and require it to work |
+
+For example, start with the [prepared cattle panel](streaming_genotype_backend.md)
+and a phenotype table with matching IDs in genotype order. Build a fresh
+model for each fit.
+
+```julia
+using JWAS
+
+geno = get_genotypes("cattle", 1.0; method="BayesC", storage=:packed)
+model = build_model("trait1 = intercept + geno", 1.0)
+out = runMCMC(model, phenotypes;
+              compute=:cpu, fast_blocks=true,
+              chain_length=100_000, burnin=100, output_samples_frequency=1,
+              outputEBV=false, output_heritability=false,
+              output_marker_effect_samples=false, seed=314)
+close(model)
+close(geno)
+```
+
+JWAS prints the automatic cache size and path, then reports whether
+it built or loaded the cache. Look for a file such as
+`cattle.jwas-…/gram/blocks-….gram` next to the packed data. Older flat
+panels use a directory named after the data file, such as
+`cattle.jgb2.gram.d/`. You can remove unused automatic `.gram` files
+between runs. JWAS can rebuild them from the packed panel.
+
+CPU and Metal fits can share a cache across methods, seeds and aligned
+phenotypes when the packed file, centering data, marker norms and exact
+block boundaries match. JWAS validates the file and checks each Gram
+diagonal against the marker's stored sum of squares. Float32 rounding
+can differ across devices.
+
+The Float32 matrices require `4 * sum(s_i^2)` bytes for block widths
+`s_i`. For a million SNPs at width 223, this is about 0.89 GB in RAM
+and another 0.89 GB on disk. A width of 1,000 increases each to 4 GB.
+Each distinct layout can create its own file.
+
+If the automatic cache cannot be read or written, JWAS warns and uses
+in-memory matrices for that fit. The same applies if the disk budget
+cannot cover a new cache after accounting for planned traces on the
+same disk. JWAS leaves a damaged file in place. With an explicit path,
+an unreadable, damaged or incompatible cache raises an error. Choose a
+new path to rebuild it, including for files older than cache format 4.
 
 ## Single-Trait BayesC Example: Without Blocks
 
@@ -104,16 +212,13 @@ For each block:
 4. After finishing the block, update full `yCorr` once:
    `yCorr += X_b * (α_old_block - α_new_block)`.
 
-### Important implementation detail
+### Updates within one pass
 
-In the current JWAS code:
-
-- for `fast_blocks=true` or numeric `fast_blocks`, inner repeats are set to `nreps = block_size`;
-- for `fast_blocks=true` or numeric `fast_blocks`, outer `chain_length` is reduced by approximately `block_size`;
-- for explicit block starts, one MCMC iteration means one full sweep over the supplied blocks and JWAS does not rescale `chain_length`.
-
-This keeps effective marker-update work on a similar scale while moving much of the per-marker work from `nObs`-length operations to `block_size`-length operations.
-The explicit block-start form uses sweep semantics because user-provided LD or pedigree-informed blocks can have different sizes.
+BayesC sweeps the markers inside each block as many times as there are
+SNPs in that block. In the example above, each full block receives 223
+inner sweeps and the final short block receives 68. These updates reuse
+the small block Gram matrix. Only the outer passes count toward burn-in
+and the output interval.
 
 ## Exact Sequential Blocks vs Independent Blocks
 
@@ -194,11 +299,11 @@ The prior is not changed by this option. Plain and annotated priors keep their e
 
 ### Server Use
 
-The independent-block path uses Julia threads over blocks.
-On a server, use:
+The independent-block path uses Julia threads over blocks. For example,
+with eight CPU cores available, start Julia with eight threads.
 
 ```bash
-export JULIA_NUM_THREADS=<num_cores>
+export JULIA_NUM_THREADS=8
 export OPENBLAS_NUM_THREADS=1
 julia --project=.
 ```
@@ -342,7 +447,7 @@ Use:
 
 ### Memory formulas
 
-Current block implementation (after removing persistent `XRinvArray`) stores:
+For dense genotypes, JWAS keeps the following arrays in memory.
 
 - dense `X`: `N*P` values
 - block Gram matrices `XpRinvX`: `sum_i s_i^2` values

@@ -5,7 +5,7 @@ using LinearAlgebra: BLAS, mul!
 using ProgressMeter: @showprogress
 
 using JWAS: marker_block_width, fast_block_gram_shape, load_or_build_fast_gram!,
-            checked_fast_block_norm, set_fast_block_diagonals!
+            checked_fast_block_norm
 
 struct MetalPackedWorkspace{G,H}
     backend::JWAS.Packed2BitBackend
@@ -220,8 +220,7 @@ function make_fast_block_workspace(backend::JWAS.Packed2BitBackend, block_starts
     cache_status = load_or_build_fast_gram!(grams, backend, block_starts, cache_path) do gram_values
         build_fast_block_grams!(gram_values, w)
     end
-    set_fast_block_diagonals!(w)
-    if cache_path !== nothing
+    if cache_path isa AbstractString
         println("Packed Metal fast-block Gram cache $(cache_status) at $(cache_path).")
     end
     return w

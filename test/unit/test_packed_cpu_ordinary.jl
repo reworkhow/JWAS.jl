@@ -150,7 +150,7 @@ using Test, JWAS, DataFrames, LinearAlgebra, Random
                     try
                         model = build_model("y = intercept + ordinary_guard_geno", 1.0)
                         pheno = DataFrame(ID=backend.obsID, y=randn(rng, Float32, n))
-                        @test_throws r"Estimated marker memory usage exceeds.*packed_compute=cpu, workspace="s runMCMC(
+                        @test_throws r"Estimated marker memory usage exceeds.*storage=:packed.*compute=cpu, workspace="s runMCMC(
                             model, pheno; chain_length=4, seed=12, memory_guard=:error,
                             memory_guard_ratio=ratio, output_folder=tempname(dir), outputEBV=false,
                             output_marker_effect_samples=false, output_heritability=false)

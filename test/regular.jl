@@ -68,6 +68,7 @@ println()
     # UNIT TESTS (Always run - fast feedback)
     # ========================================================================
     @testset "Unit Tests" begin
+        include(joinpath(@__DIR__, "unit", "test_dense_compatibility.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_shared_memory.jl"))
         include(joinpath(@__DIR__, "unit", "test_model_genotype_isolation.jl"))
         include(joinpath(@__DIR__, "unit", "test_bayesc_residual_modes.jl"))
@@ -91,8 +92,10 @@ println()
             include(joinpath(@__DIR__, "unit", "test_streaming_constraints.jl"))
         end
 
+        include(joinpath(@__DIR__, "unit", "test_packed_interface.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_bayesc_metal.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_cpu_fast_blocks.jl"))
+        include(joinpath(@__DIR__, "unit", "test_auto_packed_gram.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_cpu_ordinary.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_metal_fast_blocks.jl"))
         include(joinpath(@__DIR__, "unit", "test_packed_bayesian_alphabets.jl"))

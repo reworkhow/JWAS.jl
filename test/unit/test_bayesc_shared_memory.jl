@@ -12,8 +12,8 @@ include("bayesc_memory_fixture.jl")
         compare_bayesc_memory(copied,shared)
     end
 end
-@testset "BayesC-only defaults and storage scope" begin
-    for method in ("BayesB","BayesR","RR-BLUP")
+@testset "Dense copy defaults and storage scope" begin
+    for method in ("BayesC","BayesB","BayesR","RR-BLUP")
         X=Float32[0 1 2;2 1 0;1 2 1]
         g=get_genotypes(X;method,quality_control=false,center=false)
         @test g.genotypes !== X
@@ -24,5 +24,4 @@ end
     copied=JWAS.GibbsMats(X,ones(Float32,12);fast_blocks=[1,4,7])
     @test all(b->Base.mightalias(b,X),shared.XArray)
     @test all(b->!Base.mightalias(b,X),copied.XArray)
-    @test_throws ErrorException JWAS.contiguous_genotype_rows(["a","c"],["a","b","c"])
 end

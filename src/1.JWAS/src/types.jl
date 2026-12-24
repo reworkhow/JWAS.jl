@@ -257,6 +257,7 @@ mutable struct MCMCinfo
     RRM
     fast_blocks
     independent_blocks
+    block_summary
 end
 ################################################################################
 #the class MME is shown below with members for models, mixed model equations...

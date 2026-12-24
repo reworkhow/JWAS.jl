@@ -251,7 +251,7 @@ end
                 end
 
                 @test err isa ErrorException
-                @test occursin("rebuild", sprint(showerror, err))
+                @test occursin(r"rebuild.*prepare_packed_genotypes"i, sprint(showerror, err))
             end
         end
     end

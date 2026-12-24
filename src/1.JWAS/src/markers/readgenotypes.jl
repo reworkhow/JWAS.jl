@@ -168,7 +168,7 @@ end
                   ## others:
                   center=true,starting_value=false,
                   annotations=false, annotation_storage=:auto, shuffle_annotations=false,
-                  copy_genotypes=(method != "BayesC"),
+                  copy_genotypes=true,
                   storage=:dense)
 * Get marker informtion from a genotype file/matrix. This file needs to be column-wise sorted by marker positions.
 * If `a text file` is provided, the file format should be:
@@ -240,15 +240,17 @@ O3,0,0,2,1,1
   indicator at a time. It requires that the states with positive probability be reachable from one another
   by such changes. Use `:auto` to select sampler `:II` when this condition fails, or `:II` to always
   draw the joint state in one step.
-* `storage=:dense` (default) keeps the existing in-memory dense loading behavior.
-  `storage=:stream` loads an opt-in packed backend prepared by `prepare_streaming_genotypes`.
+* `storage=:dense` (default) loads the genotype matrix into memory.
+  For `storage=:packed`, pass the file prefix created by `prepare_packed_genotypes`.
+  JWAS reads two-bit genotypes from disk in groups and the operating system manages
+  file caching. The original spelling `storage=:stream` uses the same reader.
 
-* copy_genotypes=false defaults on for BayesC; other methods default to copying. It adopts
-  `double_precision`; imputation and centering may modify the caller's matrix
-  in place. Set `copy_genotypes=true` to preserve the input or convert precision.
-  QC or relationship-matrix construction may still allocate a replacement. Use
-  `quality_control=false` to avoid the QC filtering copy. This option does not
-  affect file, DataFrame, or streaming inputs, which allocate their own storage.
+* `copy_genotypes=true` (default) preserves the supplied matrix and converts its
+  entries to `Float32` or, with `double_precision=true`, to `Float64`. To reuse a
+  writable matrix of the matching precision, set `copy_genotypes=false`.
+  Imputation and centering can then change your matrix and any file backing it.
+  Marker filtering and relationship matrix construction may still allocate a
+  replacement. This option has no effect on file, DataFrame or packed inputs.
 
 """
 function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32,2},Array{Int64,2}, Array{Int32,2}, Array{Any,2}, DataFrames.DataFrame}, G = false;
@@ -268,7 +270,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
                        annotation_storage::Symbol = :auto,
                        shuffle_annotations::Bool = false,
                        multi_trait_sampler::Symbol = :I,
-                       copy_genotypes::Bool = method != "BayesC",
+                       copy_genotypes::Bool = true,
                        storage::Symbol = :dense)
     annotation_storage in (:auto, :dense) ||
         throw(ArgumentError("annotation_storage must be :auto or :dense."))
@@ -281,24 +283,24 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     if !(multi_trait_sampler in (:auto, :I, :II))
         error("multi_trait_sampler must be one of :auto, :I, or :II.")
     end
-    if !(storage in (:dense,:stream))
-        error("storage must be :dense or :stream.")
+    if !(storage in (:dense, :packed, :stream))
+        error("storage must be :dense or :packed (alias :stream).")
     end
 
-    if storage == :stream
+    if storage in (:packed, :stream)
         if !(typeof(file) <: AbstractString)
-            error("storage=:stream requires a file path or prefix produced by prepare_streaming_genotypes.")
+            error("storage=:packed requires a file path or prefix produced by prepare_packed_genotypes.")
         end
         if method == "GBLUP"
-            error("storage=:stream MVP does not support GBLUP.")
+            error("storage=:packed does not support GBLUP.")
         end
         if double_precision == true
-            error("storage=:stream MVP supports Float32 only (double_precision=false).")
+            error("storage=:packed supports Float32 only (double_precision=false).")
         end
 
         backend = load_streaming_backend(file)
         if annotations !== false && !backend.has_raw_marker_mapping
-            error("Annotated storage=:stream requires a backend prepared with the current prepare_streaming_genotypes; rebuild the backend to include raw-marker mapping metadata.")
+            error("Annotated packed genotypes require an original marker mapping. Rebuild the files with prepare_packed_genotypes.")
         end
         annotation_matrix = validate_annotations_input(annotations, backend.nMarkersAll, method)
         if annotation_matrix !== false && backend.selected_marker_indices != axes(annotation_matrix, 1)
@@ -306,7 +308,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         end
         estimatePi = normalize_annotation_estimatePi(annotation_matrix, estimatePi, method)
         if center != backend.centered
-            printstyled("The argument center=$center is ignored for storage=:stream. Backend metadata centered=$(backend.centered) is used.\n",
+            printstyled("The argument center=$center is ignored for storage=:packed. Backend metadata centered=$(backend.centered) is used.\n",
                         bold=false,color=:green)
         end
 
@@ -316,6 +318,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         genotypes = Genotypes(obsID_stream,markerID_stream,backend.nObs,backend.nMarkers,
                               allele_freq_stream,backend.sum2pq,backend.centered,
                               zeros(Float32,backend.nObs,0),false)
+        # Preserve the internal tag used by existing models and callers.
         genotypes.storage_mode = :stream
         genotypes.stream_backend = backend
 
@@ -326,8 +329,8 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
         genotypes.multi_trait_sampler = multi_trait_sampler
 
-        println("Genotype informatin:")
-        println("#markers: ",backend.nMarkers,"; #individuals: ",backend.nObs," (storage=:stream)")
+        println("Genotype information:")
+        println("#markers: ",backend.nMarkers,"; #individuals: ",backend.nObs," (storage=:packed, 2-bit file, OS-managed caching)")
 
         if starting_value !== false
             printstyled("Starting values are provided for marker efffects. The order of starting values should be\n",
@@ -382,7 +385,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         obsID     = map(string,string.(1:size(file,1)))
         printstyled("The individual IDs is set to 1,2,...,#observations\n",bold=true)
         if copy_genotypes
-            genotypes = map(data_type, convert(Matrix,file))
+            genotypes = Matrix{data_type}(file)
         else
             eltype(file) === data_type ||
                 error("copy_genotypes=false requires matrix element type $data_type when double_precision=$double_precision; received $(eltype(file)). Set copy_genotypes=true to allow conversion.")
@@ -477,8 +480,8 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
     genotypes.multi_trait_sampler = multi_trait_sampler
 
-    println("Genotype informatin:")
-    println("#markers: ",(isGRM ? 0 : size(genotypes.genotypes,2)),"; #individuals: ",size(genotypes.genotypes,1))
+    println("Genotype information:")
+    println("#markers: ",(isGRM ? 0 : size(genotypes.genotypes,2)),"; #individuals: ",size(genotypes.genotypes,1)," (storage=:dense)")
 
     #starting values for marker effects
     if starting_value !== false

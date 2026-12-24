@@ -69,7 +69,8 @@ include("input_data_validation.jl")
 #output
 include("output.jl")
 
-export build_model,set_covariate,set_random,add_genotypes,get_genotypes,prepare_streaming_genotypes
+export build_model,set_covariate,set_random,add_genotypes,get_genotypes
+export prepare_packed_genotypes,prepare_streaming_genotypes
 export outputMCMCsamples,outputEBV,getEBV
 export solve,runMCMC
 export describe
@@ -121,9 +122,10 @@ end
             double_precision                = infer_run_double_precision(model),
             fast_blocks                     = false,
             independent_blocks              = false,
-            packed_compute::Symbol          = :cpu,
+            shared_genotypes                = :auto,
+            compute::Symbol                 = :cpu,
             packed_block_size::Int           = 256,
-            packed_gram_cache                = nothing,
+            packed_gram_cache                = :auto,
             memory_guard                    = :error,
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
@@ -185,14 +187,30 @@ end
     `true` can promote genotype matrices to Float64 after the memory precheck; `false` does not downcast existing Float64 matrices.
   * Print out the model information in REPL if `printout_model_info`=true; print out the monte carlo mean in REPL with `printout_frequency`,
     defaulting to `false`.
-  * shared_genotypes=true defaults on for one dense BayesC term in single- or multi-trait analyses with unit weights. Other methods and unsupported model modes keep copying. Set shared_genotypes=false for noncontiguous/repeated rows.
+  * `shared_genotypes=:auto` shares an eligible dense BayesC matrix or contiguous views
+    when training or prediction IDs are in genotype order. JWAS aligns each selection
+    separately and copies irregular or repeated rows as needed. This optimization
+    requires one matching-precision genotype term and unit weights, without single-step
+    or random regression. Use `true` to require sharing or `false` for conventional
+    alignment. The separate `copy_genotypes` option in `get_genotypes` protects input data.
   * BayesC block residual updates use in-place BLAS with multipliers matching the genotype element type; floating-point rounding can change seeded trajectories.
   * If `seed`, defaulting to `false`, is provided, a reproducible sequence of numbers will be generated for random number generation.
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
+    Explicit starts use the requested chain length directly. The startup display
+    shows actual passes and retained draws. JWAS warns if a fast-block run saves
+    fewer than ten posterior draws. No sampling settings are adjusted by the warning.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
-  * `packed_compute` selects `:cpu` (the default) or experimental `:metal` for single-trait packed BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP, and for unconstrained multi-trait packed BayesC. Ordinary CPU sweeps read up to 32 SNPs together, then update each SNP once in file order. Load Metal before selecting it. `packed_block_size` sets the tile width for ordinary Metal sweeps. Use `fast_blocks` for sequential repeated within-block updates with either backend.
-  * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
+  * `compute=:cpu` (default) works with dense and packed genotypes. For experimental
+    Apple GPU acceleration, load Metal and use `compute=:metal` with `storage=:packed`.
+    Both devices read the same packed file. The original keyword `packed_compute`
+    remains supported. If you supply both names, their values must agree.
+  * `packed_block_size` sets the tile width for ordinary Metal sweeps.
+  * `packed_gram_cache=:auto` saves and reuses the within-block Gram matrices for
+    packed fast blocks on CPU and Metal. JWAS checks compatibility and available
+    space and can continue in memory when automatic caching is unavailable.
+    Use `nothing` to disable disk caching or specify a file path for strict cache
+    validation. Dense and ordinary fits ignore `:auto` and reject explicit paths.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
@@ -224,16 +242,12 @@ function runMCMC(mme::MME,df;
                 big_memory                      = false,
                 double_precision                = infer_run_double_precision(mme),
                 fast_blocks                     = false,
-                shared_genotypes::Bool          = (
-                    mme.M != 0 && length(mme.M) == 1 &&
-                    only(mme.M).method == "BayesC" &&
-                    only(mme.M).storage_mode == :dense && !only(mme.M).isGRM &&
-                    only(mme.M).genotypes isa Matrix{double_precision ? Float64 : Float32} &&
-                    !single_step_analysis && RRM == false && !heterogeneous_residuals),
+                shared_genotypes::Union{Bool,Symbol} = :auto,
                 independent_blocks              = false,
-                packed_compute::Symbol          = :cpu,
+                compute::Union{Nothing,Symbol}   = nothing,
+                packed_compute::Union{Nothing,Symbol} = nothing,
                 packed_block_size::Int           = 256,
-                packed_gram_cache::Union{Nothing,AbstractString} = nothing,
+                packed_gram_cache::Union{Nothing,Symbol,AbstractString} = :auto,
                 memory_guard                    = :error,
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
@@ -254,8 +268,12 @@ function runMCMC(mme::MME,df;
 
     iszero(update_priors_frequency) ||
         throw(ArgumentError("Updating priors from the same MCMC chain is unsupported. Use update_priors_frequency=0."))
-    packed_compute in (:cpu, :metal) ||
-        throw(ArgumentError("packed_compute must be :cpu or :metal."))
+    if compute !== nothing && packed_compute !== nothing && compute !== packed_compute
+        throw(ArgumentError("Conflicting compute and packed_compute values. Specify only compute=:cpu or compute=:metal."))
+    end
+    device = something(compute, packed_compute, :cpu)
+    device in (:cpu, :metal) ||
+        throw(ArgumentError("compute (formerly packed_compute) must be :cpu or :metal."))
     packed_block_size > 0 || throw(ArgumentError("packed_block_size must be positive."))
     if fast_blocks !== false && mme.M != 0 && any(Mi -> Mi.method in GAUSSIAN_BLOCK_METHODS, mme.M)
         (mme.nModels == 1 && length(mme.M) == 1 && RRM == false && independent_blocks == false) ||
@@ -264,17 +282,20 @@ function runMCMC(mme::MME,df;
     has_packed_genotypes = mme.M != 0 && any(geno -> geno.storage_mode === :stream, mme.M)
     packed_fast_blocks = fast_blocks != false && has_packed_genotypes
     packed_multitrait = mme.nModels > 1 && has_packed_genotypes
-    if packed_gram_cache !== nothing
+    if packed_gram_cache isa Symbol
+        packed_gram_cache === :auto ||
+            throw(ArgumentError("packed_gram_cache must be :auto, nothing, or a file path."))
+    elseif packed_gram_cache !== nothing
         packed_fast_blocks ||
-            throw(ArgumentError("packed_gram_cache requires storage=:stream and fast_blocks."))
+            throw(ArgumentError("packed_gram_cache requires storage=:packed and fast_blocks."))
         isempty(packed_gram_cache) && throw(ArgumentError("packed_gram_cache must be a nonempty path."))
     end
     metal_extension = nothing
-    if packed_compute === :metal || packed_fast_blocks
-        packed_mode = packed_compute === :metal ? "packed_compute=:metal" : "Packed CPU fast blocks"
+    if device === :metal || packed_fast_blocks
+        packed_mode = device === :metal ? "compute=:metal" : "Packed CPU fast blocks"
         (has_packed_genotypes && length(mme.M) == 1 &&
          only(mme.M).method in PACKED_MARKER_METHODS && !only(mme.M).isGRM) ||
-            throw(ArgumentError("$packed_mode requires one storage=:stream genotype term using BayesA, BayesB, BayesC, BayesR, BayesL, or RR-BLUP."))
+            throw(ArgumentError("$packed_mode requires one storage=:packed genotype term using BayesA, BayesB, BayesC, BayesR, BayesL, or RR-BLUP."))
         if packed_multitrait && (only(mme.M).method != "BayesC" || only(mme.M).G.constraint)
             throw(ArgumentError("$packed_mode in a multi-trait model requires BayesC with constraint=false."))
         end
@@ -282,17 +303,27 @@ function runMCMC(mme::MME,df;
          single_step_analysis == false && double_precision == false) ||
             throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
     end
-    if packed_compute === :metal
+    if device === :metal
         if isdefined(Base, :get_extension)
             metal_extension = Base.get_extension(@__MODULE__, :JWASMetalExt)
         end
         metal_extension === nothing &&
-            throw(ArgumentError("packed_compute=:metal requires the optional Metal extension. Install and load Metal on an Apple GPU with Julia 1.10 or later."))
+            throw(ArgumentError("compute=:metal requires the optional Metal extension. Install and load Metal on an Apple GPU with Julia 1.10 or later."))
     end
 
-    # Conventional models have no genotype storage to share.
-    shared_genotypes = shared_genotypes && mme.M != 0
-    if shared_genotypes
+    if shared_genotypes === :auto
+        eligible = mme.M != 0 && length(mme.M) == 1 &&
+                   only(mme.M).method == "BayesC" &&
+                   only(mme.M).storage_mode === :dense && !only(mme.M).isGRM &&
+                   only(mme.M).genotypes isa Matrix{double_precision ? Float64 : Float32} &&
+                   !single_step_analysis && RRM == false && !heterogeneous_residuals
+        shared_genotypes = eligible ? :auto : false
+    elseif !(shared_genotypes isa Bool)
+        throw(ArgumentError("shared_genotypes must be :auto, true, or false."))
+    elseif mme.M == 0
+        shared_genotypes = false
+    end
+    if shared_genotypes !== false
         validate_shared_genotypes(mme; single_step_analysis, RRM, double_precision)
     end
 
@@ -362,7 +393,7 @@ function runMCMC(mme::MME,df;
                    printout_model_info,printout_frequency, single_step_analysis,
                    fitting_J_vector,missing_phenotypes,
                    update_priors_frequency,outputEBV,output_heritability,prediction_equation,
-                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks)
+                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks,nothing)
     ############################################################################
     # Check 1)Arguments; 2)Input Pedigree,Genotype,Phenotypes,
     #       3)output individual IDs; 4)Priors  5)Prediction equation
@@ -377,6 +408,7 @@ function runMCMC(mme::MME,df;
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
     mme.MCMCinfo.chain_length = schedule.passes
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
+    mme.MCMCinfo.block_summary = schedule.block_summary
     trace = plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
                                disk_guard_ratio, causal_structure !== false; format=marker_trace_format)
     mme.MCMCinfo.marker_trace = trace
@@ -472,29 +504,29 @@ function runMCMC(mme::MME,df;
         writedlm(genotypes_id_file,mme.M[1].obsID)
         if has_packed_genotypes
             if length(mme.M) != 1
-                error("storage=:stream MVP supports one genotype category only.")
+                error("storage=:packed supports one genotype category only.")
             end
             Mi = mme.M[1]
             if length(unique(mme.obsID)) != length(mme.obsID)
-                error("storage=:stream MVP requires one phenotype record per individual (no repeated IDs).")
+                error("storage=:packed requires one phenotype record per individual (no repeated IDs).")
             end
             if mme.obsID != Mi.obsID
-                error("storage=:stream MVP requires exact genotype/phenotype ID match and order. Please reorder phenotypes to match genotype IDs.")
+                error("storage=:packed requires exact genotype/phenotype ID match and order. Please reorder phenotypes to match genotype IDs.")
             end
-            printstyled("storage=:stream is enabled; genotype alignment is skipped and original ID order is used.\n",bold=false,color=:green)
+            printstyled("Using storage=:packed with compute=:$device. Genotype and phenotype IDs match in file order.\n",bold=false,color=:green)
         else
             align_genotypes(mme,output_heritability,single_step_analysis; shared_genotypes)
         end
     end
     # initiate Mixed Model Equations and check starting values
     init_mixed_model_equations(mme,df,starting_value)
-    shared_genotypes && !is_unit_weights(mme.invweights) &&
+    shared_genotypes === true && !is_unit_weights(mme.invweights) &&
         error("shared_genotypes=true currently requires unit residual weights to avoid a weighted genotype copy.")
     if mme.M != 0
         for Mi in mme.M
             if Mi.storage_mode == :stream
                 if any(mme.invweights .!= one(eltype(mme.invweights)))
-                    error("storage=:stream MVP supports unit residual weights only.")
+                    error("storage=:packed supports unit residual weights only.")
                 end
             end
         end
@@ -524,12 +556,12 @@ function runMCMC(mme::MME,df;
             copies_dense_blocks = RRM == false && Mi.storage_mode === :dense &&
                                   mme.MCMCinfo.fast_blocks != false && !uses_dense_block_views(Mi)
             copied_block_bytes = copies_dense_blocks ? est.bytes_X : Int128(0)
-            retained_extra = shared_genotypes ?
+            retained_extra = shared_genotypes !== false ?
                 max(Int128(genotype_storage_report(Mi).backing_matrix_bytes) - est.bytes_X, Int128(0)) : Int128(0)
             geno_name = (Mi.name == false ? "geno" : string(Mi.name))
             if Mi.storage_mode == :stream
                 context_str =
-                    "geno=$geno_name, storage=:stream, nObs=$(Mi.nObs), nMarkers=$(Mi.nMarkers), precision=Float32, "*
+                    "geno=$geno_name, storage=:packed, nObs=$(Mi.nObs), nMarkers=$(Mi.nMarkers), precision=Float32, "*
                     "decode_buffer=$(format_bytes_human(est.bytes_decode_buffer)), "*
                     "packed_row_buffer=$(format_bytes_human(est.bytes_packed_row_buffer)), "*
                     "marker_means=$(format_bytes_human(est.bytes_marker_means)), "*
@@ -546,7 +578,7 @@ function runMCMC(mme::MME,df;
 
             context_str *= ", marker_moments=$(format_bytes_human(est.bytes_marker_moments))"
             copies_dense_blocks && (context_str *= ", XArray=$(format_bytes_human(copied_block_bytes))")
-            shared_genotypes && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
+            shared_genotypes !== false && (context_str *= ", retained_parent_extra=$(format_bytes_human(retained_extra))")
             packed_extra = if Mi.storage_mode === :stream
                 bytes = if metal_extension === nothing && !packed_fast_blocks
                     cpu_ordinary_workspace_bytes(Mi.stream_backend)
@@ -569,7 +601,7 @@ function runMCMC(mme::MME,df;
                 else
                     metal_extension.workspace_bytes(Mi.stream_backend, packed_block_size)
                 end
-                context_str *= ", packed_compute=$packed_compute, workspace=$(format_bytes_human(bytes))"
+                context_str *= ", compute=$device, workspace=$(format_bytes_human(bytes))"
                 bytes
             else
                 Int128(0)
@@ -598,6 +630,7 @@ function runMCMC(mme::MME,df;
     # MCMC
     ############################################################################
     describe(mme)
+    warn_short_block_schedule(schedule.block_summary)
     if RRM == false
         packed_workspace = nothing
         if has_packed_genotypes && !packed_fast_blocks && metal_extension === nothing
@@ -607,6 +640,10 @@ function runMCMC(mme::MME,df;
             println("Preparing packed $compute_label workspace.")
             flush(stdout)
             backend = only(mme.M).stream_backend
+            if packed_fast_blocks && packed_gram_cache === :auto
+                packed_gram_cache = AutoGramCache(disk_guard_ratio, output_folder,
+                                                 trace.estimated_bytes + trace.parameter_bytes)
+            end
             setup_seconds = @elapsed packed_workspace = if metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             elseif packed_multitrait
@@ -753,11 +790,15 @@ function getMCMCinfo(mme)
     end
     MCMCinfo = mme.MCMCinfo
     printstyled("MCMC Information:\n\n",bold=true)
-    @printf("%-30s %20s\n","chain_length",MCMCinfo.chain_length)
-    @printf("%-30s %20s\n","burnin",MCMCinfo.burnin)
+    if isnothing(MCMCinfo.block_summary)
+        @printf("%-30s %20s\n","chain_length",MCMCinfo.chain_length)
+        @printf("%-30s %20s\n","burnin",MCMCinfo.burnin)
+        @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
+    else
+        print_block_schedule(stdout, MCMCinfo.block_summary, MCMCinfo.independent_blocks)
+    end
     @printf("%-30s %20s\n","starting_value",mme.sol != false ? "true" : "false")
     @printf("%-30s %20d\n","printout_frequency",MCMCinfo.printout_frequency)
-    @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
     @printf("%-30s %20s\n","output_marker_effect_samples",MCMCinfo.output_marker_effect_samples ? "true" : "false")
     if !isnothing(MCMCinfo.marker_trace) && MCMCinfo.marker_trace.draws > 0
         @printf("%-30s %20d\n","marker_trace_frequency",MCMCinfo.marker_trace.frequency)

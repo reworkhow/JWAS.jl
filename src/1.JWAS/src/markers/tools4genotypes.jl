@@ -112,8 +112,8 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
     end
     ntraits > 0 || throw(ArgumentError("ntraits must be positive."))
 
-    if !(storage_mode in (:dense,:stream))
-        error("storage_mode must be :dense or :stream.")
+    if !(storage_mode in (:dense, :packed, :stream))
+        error("storage_mode must be :dense or :packed (alias :stream).")
     end
 
     # Use wider integers so large N*P products do not overflow on 64-bit Int.
@@ -152,7 +152,7 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
         end
         bytes_XpRinvX  = block_sq_sum*bytes_per_val
     else
-        # Streaming MVP holds only O(N+P) marker working memory.
+        # Packed base storage is O(N+P). The caller adds device-specific workspace.
         bytes_decode_buffer = nObs128*bytes_per_val
         bytes_packed_row_buffer = Int128(cld(nObs,4))
         bytes_marker_means = nMarkers128*bytes_per_val
@@ -293,7 +293,10 @@ end
 #Note that Aligning genotypes with phenotypes and output_ID in single-step analysis
 #(incomplete genomic data) has been moved to SSBR.jl file.
 function genotype_row_indices(desired_ids::AbstractVector, genotype_ids::AbstractVector)
+    isempty(desired_ids) && error("Genotype alignment requires a nonempty row selection.")
     index_by_id = Dict(id => index for (index, id) in enumerate(genotype_ids))
+    length(index_by_id) == length(genotype_ids) ||
+        error("Genotype alignment requires unique genotype IDs.")
     rows = Vector{Int}(undef, length(desired_ids))
     for (row, id) in enumerate(desired_ids)
         haskey(index_by_id, id) || error("$id is not found!")
@@ -302,16 +305,16 @@ function genotype_row_indices(desired_ids::AbstractVector, genotype_ids::Abstrac
     return rows
 end
 
-"""Resolve an ordered contiguous row range without materializing genotype data."""
-function contiguous_genotype_rows(desired_ids::AbstractVector, genotype_ids::AbstractVector)
-    length(unique(genotype_ids)) == length(genotype_ids) ||
-        error("shared_genotypes=true requires unique genotype IDs.")
-    isempty(desired_ids) && error("shared_genotypes=true requires a nonempty row selection.")
-    rows = genotype_row_indices(desired_ids, genotype_ids)
+"""Share ordered consecutive rows. Only automatic mode can gather irregular selections."""
+function aligned_dense_rows(Mi::Genotypes, desired_ids, shared_genotypes)
+    rows = genotype_row_indices(desired_ids, Mi.obsID)
     first_row = first(rows)
-    all(i -> rows[i] == first_row + i - 1, eachindex(rows)) ||
-        error("shared_genotypes=true requires contiguous rows in genotype order, without repeats. Decode training animals first, then test animals; keep phenotype and prediction IDs in that order.")
-    first_row:last(rows)
+    if all(i -> rows[i] == first_row + i - 1, eachindex(rows))
+        return view(Mi.genotypes, first_row:last(rows), :)
+    end
+    shared_genotypes === :auto ||
+        error("shared_genotypes=true requires contiguous rows in genotype order, without repeats. Use shared_genotypes=:auto to copy irregular selections.")
+    return Mi.genotypes[rows, :]
 end
 
 """Infer the default run precision from genotype element types without reading data."""
@@ -339,7 +342,7 @@ function validate_shared_genotypes(mme::MME; single_step_analysis=false, RRM=fal
         error("shared_genotypes=true does not support single-step or random regression models.")
     Mi = only(mme.M)
     length(unique(Mi.obsID)) == length(Mi.obsID) ||
-        error("shared_genotypes=true requires unique genotype IDs.")
+        error("Genotype alignment requires unique genotype IDs.")
     Mi.storage_mode == :dense && !Mi.isGRM && Mi.method == "BayesC" ||
         error("shared_genotypes=true requires dense marker genotypes for BayesC.")
     expected_type = double_precision ? Float64 : Float32
@@ -411,14 +414,13 @@ function genotype_storage_report(Mi::Genotypes)
 end
 
 function align_genotypes(mme::MME,output_heritability=false,single_step_analysis=false;
-                         shared_genotypes::Bool=false)
+                         shared_genotypes::Union{Bool,Symbol}=false)
     if single_step_analysis==false
         if mme.output_ID != 0
             for Mi in mme.M
                 if mme.output_ID != Mi.obsID
-                    if shared_genotypes
-                        output_rows = contiguous_genotype_rows(mme.output_ID, Mi.obsID)
-                        Mi.output_genotypes = view(Mi.genotypes, output_rows, :)
+                    if shared_genotypes !== false
+                        Mi.output_genotypes = aligned_dense_rows(Mi, mme.output_ID, shared_genotypes)
                     else
                         Zo = map(Float32,mkmat_incidence_factor(mme.output_ID,Mi.obsID))
                         Mi.output_genotypes = Zo*Mi.genotypes
@@ -440,9 +442,8 @@ function align_genotypes(mme::MME,output_heritability=false,single_step_analysis
         #**********CENTERING?*******************************************************
         if mme.obsID != mme.M[1].obsID
             for Mi in mme.M
-                if shared_genotypes
-                    phenotype_rows = contiguous_genotype_rows(mme.obsID, Mi.obsID)
-                    genotypes = view(Mi.genotypes, phenotype_rows, :)
+                if shared_genotypes !== false
+                    genotypes = aligned_dense_rows(Mi, mme.obsID, shared_genotypes)
                 else
                     Z = map(Float32,mkmat_incidence_factor(mme.obsID,Mi.obsID))
                     genotypes = Z*Mi.genotypes

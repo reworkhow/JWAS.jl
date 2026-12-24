@@ -7,9 +7,9 @@ This page focuses on the original single-trait production paths:
 - single-trait dense BayesC with marker-specific exclusion probabilities `π_j`
 - single-trait dense BayesC with exact fast-block sweeps
 - single-trait dense BayesC with optional approximate independent-block sweeps
-- single-trait streaming BayesC
+- single-trait packed BayesC
 
-JWAS also supports dense 2-trait annotated BayesC with a marker-specific
+JWAS also supports dense and packed two-trait annotated BayesC with a marker-specific
 4-state joint prior over `00`, `10`, `01`, and `11`. That method now has its
 own guide: [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.md).
 
@@ -66,7 +66,7 @@ submodel:
   - single-trait dense `method="BayesC"`
   - single-trait dense `method="BayesC"` with `fast_blocks != false` and `independent_blocks=false`
   - single-trait dense `method="BayesC"` with `fast_blocks != false` and `independent_blocks=true`
-  - single-trait streaming `method="BayesC"`
+  - single-trait packed `method="BayesC"`
 - Pass annotations through `get_genotypes(...; annotations=...)`.
 - `annotations` must be a numeric matrix with one row per marker in the raw genotype input.
 - JWAS applies the same marker QC/filtering mask to `annotations` as it applies to genotypes.
@@ -154,7 +154,7 @@ The first row is the automatically added intercept, followed by `Annotation_1`,
 
 ## Multi-Trait Method
 
-Dense 2-trait annotated BayesC is documented separately because it has a
+Two-trait annotated BayesC is documented separately because it has a
 different prior structure, startup `Pi` rules, sampler selection, and runtime
 restrictions than the original single-trait method.
 
@@ -187,17 +187,18 @@ JWAS rescales the outer `chain_length` in block mode, so the nominal `chain_leng
 You can also provide explicit block starts, for example `fast_blocks=[1, 501, 975]`.
 With the default `independent_blocks=false`, this is the exact sequential block sweep.
 Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism.
-For block-update details, see [BayesR3 Block Strategy](block_bayesc.md).
+For block-update details, see [Fast-block Gibbs sampling](block_bayesc.md).
 
-## Streaming Example
+## Packed example
 
-The streaming backend is also supported for **single-trait** Annotated BayesC:
+Prepare a packed file for **single-trait** annotated BayesC using the same raw marker order as the annotations.
 
 ```julia
 using JWAS, CSV, DataFrames
 
-prefix = prepare_streaming_genotypes(
+prepare_packed_genotypes(
     "genotypes.txt";
+    output_prefix="annotated_panel",
     separator=',',
     header=true,
     quality_control=false,
@@ -213,9 +214,9 @@ annotations = [
 ]
 
 genotypes = get_genotypes(
-    prefix;
+    "annotated_panel";
     method="BayesC",
-    storage=:stream,
+    storage=:packed,
     annotations=annotations,
 )
 
@@ -235,6 +236,8 @@ output = runMCMC(
     outputEBV=false,
     output_heritability=false,
 )
+close(model)
+close(genotypes)
 ```
 
 For this single-trait example, packed BayesC requires the following settings.
@@ -243,14 +246,11 @@ For two traits, see [Multi-Trait Annotated BayesC](multitrait_annotated_bayesc.m
 - unit residual weights only
 - `double_precision=false`
 - phenotype IDs must exactly match genotype IDs in the same order
-- annotated streaming requires a backend prepared by the current `prepare_streaming_genotypes` so raw-marker mapping metadata is available
+- the packed files must include the original marker mapping saved by `prepare_packed_genotypes`
 
-For packed CPU fast blocks, set `fast_blocks=true` and leave `packed_compute=:cpu`.
-Apple GPU users can load Metal and set `packed_compute=:metal` for either ordinary sweeps or fast blocks.
-For packed fast blocks, `packed_gram_cache` can name a reusable cache file for the same packed input and block layout.
-JWAS updates the annotation model on the CPU after each ordinary sweep or outer fast-block pass.
-
-For more on the streaming backend, see [Streaming Genotype Walkthrough](streaming_genotype_walkthrough.md).
+Use the CPU default or load Metal and set `compute=:metal` for Apple GPU
+acceleration. JWAS updates the annotation model on the CPU.
+See [Genotype storage and computation](genotype_storage.md) for both workflows.
 
 ## Practical Notes
 

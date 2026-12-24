@@ -7,9 +7,9 @@ function inferred_precision_multiterm(types)
     rng = MersenneTwister(20261118)
     X = types[1].(rand(rng, 0:2, 24, 7))
     Y = types[2].(rand(rng, 0:2, 24, 7))
-    global inferred_first = get_genotypes(X, 1.0; method="BayesC", Pi=0.65,
+    global inferred_first = get_genotypes(X, 1.0; method="BayesC", Pi=0.65, copy_genotypes=false,
         quality_control=false, double_precision=(types[1] === Float64))
-    global inferred_second = get_genotypes(Y, 1.0; method="BayesC", Pi=0.65,
+    global inferred_second = get_genotypes(Y, 1.0; method="BayesC", Pi=0.65, copy_genotypes=false,
         quality_control=false, double_precision=(types[2] === Float64))
     model = build_model("y = intercept + inferred_first + inferred_second", 1.0)
     phenotypes = DataFrame(ID=string.(1:24), y=randn(rng, 24))
