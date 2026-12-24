@@ -125,7 +125,7 @@ end
             shared_genotypes                = :auto,
             compute::Symbol                 = :cpu,
             packed_block_size::Int           = 256,
-            packed_gram_cache                = nothing,
+            packed_gram_cache                = :auto,
             memory_guard                    = :error,
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
@@ -197,13 +197,20 @@ end
   * If `seed`, defaulting to `false`, is provided, a reproducible sequence of numbers will be generated for random number generation.
   * If `big_memory`=true, defaulting to `false`, a machine with  lots of memory is assumed which may speed up the analysis.
   * `fast_blocks` enables block marker updates. It can be `false`, `true`, a numeric block size, or a vector of explicit marker block starts such as `[1, 501, 1201]`. With a numeric or automatic block size, JWAS divides `chain_length` by the block size to determine the number of outer passes. `burnin` and `output_samples_frequency` count outer passes, so choose values that leave at least one saved draw.
+    Explicit starts use the requested chain length directly. The startup display
+    shows actual passes and retained draws. JWAS warns if a fast-block run saves
+    fewer than ten posterior draws. No sampling settings are adjusted by the warning.
   * `independent_blocks=false` keeps the exact sequential fast-block sweep. Set `independent_blocks=true` only when `fast_blocks != false` and you explicitly want the approximate mode that updates blocks from a sweep-level residual snapshot before reconciling all block changes.
   * `compute=:cpu` (default) works with dense and packed genotypes. For experimental
     Apple GPU acceleration, load Metal and use `compute=:metal` with `storage=:packed`.
     Both devices read the same packed file. The original keyword `packed_compute`
     remains supported. If you supply both names, their values must agree.
   * `packed_block_size` sets the tile width for ordinary Metal sweeps.
-  * `packed_gram_cache` optionally names a reusable Gram file for packed fast blocks. Both CPU and Metal can build or load it for the same packed input and block layout.
+  * `packed_gram_cache=:auto` saves and reuses the within-block Gram matrices for
+    packed fast blocks on CPU and Metal. JWAS checks compatibility and available
+    space and can continue in memory when automatic caching is unavailable.
+    Use `nothing` to disable disk caching or specify a file path for strict cache
+    validation. Dense and ordinary fits ignore `:auto` and reject explicit paths.
   * `memory_guard` controls the marker-memory precheck before MCMC (`:error`, `:warn`, `:off`; default `:error`).
   * `memory_guard_ratio` sets the allowed fraction of `Sys.total_memory()` for the precheck (default `0.80`).
 """
@@ -240,7 +247,7 @@ function runMCMC(mme::MME,df;
                 compute::Union{Nothing,Symbol}   = nothing,
                 packed_compute::Union{Nothing,Symbol} = nothing,
                 packed_block_size::Int           = 256,
-                packed_gram_cache::Union{Nothing,AbstractString} = nothing,
+                packed_gram_cache::Union{Nothing,Symbol,AbstractString} = :auto,
                 memory_guard                    = :error,
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
@@ -275,7 +282,10 @@ function runMCMC(mme::MME,df;
     has_packed_genotypes = mme.M != 0 && any(geno -> geno.storage_mode === :stream, mme.M)
     packed_fast_blocks = fast_blocks != false && has_packed_genotypes
     packed_multitrait = mme.nModels > 1 && has_packed_genotypes
-    if packed_gram_cache !== nothing
+    if packed_gram_cache isa Symbol
+        packed_gram_cache === :auto ||
+            throw(ArgumentError("packed_gram_cache must be :auto, nothing, or a file path."))
+    elseif packed_gram_cache !== nothing
         packed_fast_blocks ||
             throw(ArgumentError("packed_gram_cache requires storage=:packed and fast_blocks."))
         isempty(packed_gram_cache) && throw(ArgumentError("packed_gram_cache must be a nonempty path."))
@@ -383,7 +393,7 @@ function runMCMC(mme::MME,df;
                    printout_model_info,printout_frequency, single_step_analysis,
                    fitting_J_vector,missing_phenotypes,
                    update_priors_frequency,outputEBV,output_heritability,prediction_equation,
-                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks)
+                   seed,double_precision,output_folder,RRM,fast_blocks,independent_blocks,nothing)
     ############################################################################
     # Check 1)Arguments; 2)Input Pedigree,Genotype,Phenotypes,
     #       3)output individual IDs; 4)Priors  5)Prediction equation
@@ -398,6 +408,7 @@ function runMCMC(mme::MME,df;
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
     mme.MCMCinfo.chain_length = schedule.passes
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
+    mme.MCMCinfo.block_summary = schedule.block_summary
     trace = plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
                                disk_guard_ratio, causal_structure !== false; format=marker_trace_format)
     mme.MCMCinfo.marker_trace = trace
@@ -619,6 +630,7 @@ function runMCMC(mme::MME,df;
     # MCMC
     ############################################################################
     describe(mme)
+    warn_short_block_schedule(schedule.block_summary)
     if RRM == false
         packed_workspace = nothing
         if has_packed_genotypes && !packed_fast_blocks && metal_extension === nothing
@@ -628,6 +640,10 @@ function runMCMC(mme::MME,df;
             println("Preparing packed $compute_label workspace.")
             flush(stdout)
             backend = only(mme.M).stream_backend
+            if packed_fast_blocks && packed_gram_cache === :auto
+                packed_gram_cache = AutoGramCache(disk_guard_ratio, output_folder,
+                                                 trace.estimated_bytes + trace.parameter_bytes)
+            end
             setup_seconds = @elapsed packed_workspace = if metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             elseif packed_multitrait
@@ -774,11 +790,15 @@ function getMCMCinfo(mme)
     end
     MCMCinfo = mme.MCMCinfo
     printstyled("MCMC Information:\n\n",bold=true)
-    @printf("%-30s %20s\n","chain_length",MCMCinfo.chain_length)
-    @printf("%-30s %20s\n","burnin",MCMCinfo.burnin)
+    if isnothing(MCMCinfo.block_summary)
+        @printf("%-30s %20s\n","chain_length",MCMCinfo.chain_length)
+        @printf("%-30s %20s\n","burnin",MCMCinfo.burnin)
+        @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
+    else
+        print_block_schedule(stdout, MCMCinfo.block_summary, MCMCinfo.independent_blocks)
+    end
     @printf("%-30s %20s\n","starting_value",mme.sol != false ? "true" : "false")
     @printf("%-30s %20d\n","printout_frequency",MCMCinfo.printout_frequency)
-    @printf("%-30s %20d\n","output_samples_frequency",MCMCinfo.output_samples_frequency)
     @printf("%-30s %20s\n","output_marker_effect_samples",MCMCinfo.output_marker_effect_samples ? "true" : "false")
     if !isnothing(MCMCinfo.marker_trace) && MCMCinfo.marker_trace.draws > 0
         @printf("%-30s %20d\n","marker_trace_frequency",MCMCinfo.marker_trace.frequency)

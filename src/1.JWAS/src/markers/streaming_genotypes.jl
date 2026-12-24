@@ -700,11 +700,12 @@ function _retire_packed_generation(prefix, old)
     for (key, suffix) in _PACKED_FILES
         get(old, key, "") == previous * suffix || return
     end
+    retire_auto_grams(previous * ".jgb2")
     for (_, suffix) in _PACKED_FILES
         rm(previous * suffix; force=true)
     end
     rm(previous * ".meta"; force=true)
-    rm(directory; force=true)
+    isempty(readdir(directory)) && rm(directory; force=true)
 end
 
 function _replace_packed_manifest(src, dst)

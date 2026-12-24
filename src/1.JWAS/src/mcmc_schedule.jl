@@ -5,6 +5,7 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
     burnin >= 0 || throw(ArgumentError("burnin must be nonnegative."))
     output_samples_frequency > 0 || error("output_samples_frequency should be an integer > 0.")
 
+    requested_blocks = fast_blocks
     passes = chain_length
     if fast_blocks !== false
         mme.M != 0 || throw(ArgumentError("fast_blocks requires a genotype term."))
@@ -46,5 +47,49 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
     retained_draws = div(passes - burnin, output_samples_frequency)
     retained_draws > 0 ||
         throw(ArgumentError("The MCMC schedule must retain at least one saved draw. Set output_samples_frequency to at most $(passes - burnin) for this chain length and burnin."))
-    return (; passes, retained_draws, fast_blocks)
+    # Keep the original interpretation for display after the sampler receives
+    # only the resolved starts and pass count. Never retain a second starts vector.
+    block_summary = if blocked
+        kind = requested_blocks === true ? :automatic :
+               requested_blocks isa AbstractVector ? :explicit : :fixed
+        (; kind, width=block_size, blocks=length(fast_blocks), chain_length,
+           passes, burnin, output_samples_frequency, retained_draws)
+    end
+    return (; passes, retained_draws, fast_blocks, block_summary)
+end
+
+function print_block_schedule(io::IO, report, independent)
+    println(io, "Fast-block Gibbs sampling")
+    if report.kind === :explicit
+        @printf(io, "%-30s %20s\n", "Block boundaries", "User-defined starts")
+    else
+        @printf(io, "%-30s %20s\n", "Block size", "$(report.width) ($(report.kind))")
+    end
+    @printf(io, "%-30s %20d\n", "Number of blocks", report.blocks)
+    @printf(io, "%-30s %20s\n", "Block schedule", independent ? "Independent (approximate)" : "Sequential")
+    @printf(io, "%-30s %20d\n", "Requested chain length", report.chain_length)
+    @printf(io, "%-30s %20d\n", "Actual MCMC passes", report.passes)
+    @printf(io, "%-30s %20d\n", "Burn-in passes", report.burnin)
+    @printf(io, "%-30s %20d\n", "Post-burn-in passes", report.passes - report.burnin)
+    @printf(io, "%-30s %20d\n", "Output sampling frequency", report.output_samples_frequency)
+    @printf(io, "%-30s %20d\n", "Saved posterior draws", report.retained_draws)
+    if report.kind === :explicit
+        println(io, "Explicit block starts use the requested chain length directly as the number of passes.")
+    else
+        println(io, "Actual MCMC passes = floor($(report.chain_length) / $(report.width)) = $(report.passes)")
+    end
+    println(io, "Burn-in and output sampling frequency count actual MCMC passes.\n")
+    return nothing
+end
+
+function warn_short_block_schedule(report)
+    if report !== nothing && report.retained_draws < 10
+        draws = report.retained_draws
+        noun = draws == 1 ? "draw" : "draws"
+        advice = report.output_samples_frequency > 1 ?
+            "Consider decreasing output_samples_frequency or increasing chain_length." :
+            "Consider increasing chain_length."
+        @warn "Only $draws posterior $noun will be retained. $advice"
+    end
+    return nothing
 end

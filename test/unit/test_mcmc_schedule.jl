@@ -2,7 +2,7 @@ using JWAS, DataFrames, Test
 
 @testset "MCMC retained draws" begin
     mktempdir() do tmp
-        function fit_schedule(folder, blocks, chain, burn, interval)
+        function fit_schedule(folder, blocks, chain, burn, interval; show_info=false, options...)
             global schedule_geno = get_genotypes(
                 Float32[0 1 2 0; 1 0 1 2; 2 1 0 1; 0 2 1 0], 0.5;
                 method="BayesC", G_is_marker_variance=true, estimate_variance=false,
@@ -12,7 +12,7 @@ using JWAS, DataFrames, Test
             return runMCMC(model, data; chain_length=chain, burnin=burn, fast_blocks=blocks,
                            output_samples_frequency=interval, output_folder=folder, seed=200,
                            outputEBV=false, output_heritability=false,
-                           output_marker_effect_samples=false, printout_model_info=false)
+                           output_marker_effect_samples=false, printout_model_info=show_info, options...)
         end
 
         @testset "Invalid schedules fail before creating the output folder" begin
@@ -26,6 +26,21 @@ using JWAS, DataFrames, Test
             folder = tempname(tmp)
             @test_throws r"output_samples_frequency" fit_schedule(folder, false, 3, 0, 0)
             @test !ispath(folder)
+        end
+
+        @testset "Production startup reports the resolved fast-block schedule" begin
+            logfile = tempname(tmp)
+            open(logfile, "w") do io
+                redirect_stdout(io) do
+                    @test_logs (:warn, r"Only 3 posterior draws") fit_schedule(tempname(tmp), true, 16, 2, 2; show_info=true)
+                end
+            end
+            text = read(logfile, String)
+            @test occursin("Fast-block Gibbs sampling", text)
+            @test occursin("floor(16 / 2) = 8", text)
+            @test occursin(r"Saved posterior draws\s+3", text)
+            @test_throws ArgumentError fit_schedule(tempname(tmp), true, 16, 2, 2; shared_genotypes=:sometimes)
+            @test_throws ArgumentError fit_schedule(tempname(tmp), true, 16, 2, 2; packed_gram_cache=:unknown)
         end
 
         @testset "Reported draw count agrees with actual samples" begin
@@ -56,4 +71,37 @@ using JWAS, DataFrames, Test
         @test rrm.passes == 9 && rrm.retained_draws == 4
         @test_throws ArgumentError JWAS.resolve_mcmc_schedule(model, 3, 2, 2, false, ones(2, 1))
     end
+end
+
+@testset "Fast-block schedule display and warnings" begin
+    # Exercise the large-panel arithmetic without allocating a genotype matrix.
+    panel = (; M=[(; nObs=50_000, nMarkers=1_000_000)])
+    resolve(blocks, interval=1) = JWAS.resolve_mcmc_schedule(
+        panel, 100_000, 100, interval, blocks, false)
+    auto = resolve(true)
+    @test length(auto.fast_blocks) == 4485
+    text = sprint(JWAS.print_block_schedule, auto.block_summary, false)
+    @test occursin(r"Block size\s+223 \(automatic\)", text)
+    @test occursin(r"Number of blocks\s+4485", text)
+    @test occursin(r"Block schedule\s+Sequential", text)
+    @test occursin(r"Requested chain length\s+100000", text)
+    @test occursin("floor(100000 / 223) = 448", text)
+    @test occursin(r"Burn-in passes\s+100", text)
+    @test occursin(r"Post-burn-in passes\s+348", text)
+    @test occursin(r"Output sampling frequency\s+1", text)
+    @test occursin(r"Saved posterior draws\s+348", text)
+    fixed = resolve(235)
+    @test occursin("235 (fixed)", sprint(JWAS.print_block_schedule, fixed.block_summary, false))
+    @test fixed.passes == 425
+    explicit = resolve([1, 12, 95, 234])
+    text = sprint(JWAS.print_block_schedule, explicit.block_summary, true)
+    @test occursin("User-defined starts", text)
+    @test occursin("Independent (approximate)", text)
+    @test occursin(r"Actual MCMC passes\s+100000", text)
+    @test !occursin("floor(", text)
+    @test isnothing(resolve(false).block_summary)
+    @test_logs (:warn, r"Only 3 posterior draws.*output_samples_frequency") JWAS.warn_short_block_schedule(resolve(true, 100).block_summary)
+    @test_logs (:warn, r"Only 9 posterior draws") JWAS.warn_short_block_schedule(resolve(true, 38).block_summary)
+    @test_logs JWAS.warn_short_block_schedule(resolve(true, 34).block_summary)
+    @test_logs JWAS.warn_short_block_schedule(nothing)
 end

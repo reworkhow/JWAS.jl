@@ -47,8 +47,7 @@ function make_cpu_fast_block_workspace(backend::Packed2BitBackend, starts, cache
         cache_status = load_or_build_fast_gram!(w.grams, backend, w.block_starts, cache_path) do grams
             build_cpu_fast_block_grams!(grams, w)
         end
-        set_fast_block_diagonals!(w)
-        if cache_path !== nothing
+        if cache_path isa AbstractString
             println("Packed CPU fast-block Gram cache $(cache_status) at $(cache_path).")
         end
     catch
