@@ -2,13 +2,30 @@
 
 All notable changes to this project are documented in this file.
 
-## Unreleased
+## v3.6.0 — 2026-12-23
 
 - Use `prepare_packed_genotypes`, `storage=:packed` and `compute=:cpu` or
   `compute=:metal`. The existing names `prepare_streaming_genotypes`,
   `storage=:stream` and `packed_compute` still work. Dense CPU remains
   the default. Existing packed files can be reused without conversion.
   See [Genotype storage and computation](docs/src/manual/genotype_storage.md).
+- Preserve the caller's matrix by default in `get_genotypes`, including
+  writable memory maps. BayesC again accepts supported integer and floating
+  point inputs at either precision. Opt into in-place preparation with
+  `copy_genotypes=false` on a matching-precision matrix (#177).
+- Default to `shared_genotypes=:auto` in `runMCMC`. Eligible dense BayesC
+  fits reuse consecutive rows and copy irregular, reordered or repeated
+  selections as needed, separately for training and prediction. Use
+  `true` to require sharing or `false` for conventional alignment (#178).
+  See [Sharing dense genotypes](docs/src/manual/bayesc_shared_memory.md).
+- Show the requested chain length, actual full passes and saved draws
+  before fast-block sampling. Warn if only 1 to 9 draws will be retained.
+  Chain length, burn-in and independent-block behavior are unchanged.
+- Reuse validated within-block Gram matrices automatically across packed
+  CPU and Metal fits with the same panel and block boundaries. Automatic
+  caching can fall back to memory. Set `packed_gram_cache=nothing` to
+  disable disk caching or provide a path for strict validation.
+  See [Fast-block Gibbs sampling](docs/src/manual/block_bayesc.md).
 
 ## v3.5.0 — 2026-12-23
 

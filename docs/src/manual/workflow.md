@@ -283,10 +283,15 @@ inspected `geno.α` after fitting should use the fitted model.
 
 Each model owns its priors, marker effects, annotation coefficients, training
 row selections and summaries. Treat the shared genotype matrix and annotation
-design as read-only after loading. Training row alignment or precision conversion
-may still require a separate matrix. Packed models open independent readers on
-the same data file. You can call `close(m1)`, `close(m2)` and `close(geno)` as
-each is no longer needed. Closing a packed model leaves the other readers open.
+design as read-only after loading. When you supply a Julia matrix directly,
+`get_genotypes` protects the original with `copy_genotypes=true`. At fit
+time, `shared_genotypes=:auto` lets eligible dense BayesC analyses reuse
+the prepared rows. Irregular selections or precision conversion can still
+require a copy. See [BayesC shared genotype memory](bayesc_shared_memory.md).
+
+Packed models open independent readers on the same data file. You can call
+`close(m1)`, `close(m2)` and `close(geno)` as each is no longer needed.
+Closing a packed model leaves the other readers open.
 
 For custom starts, see [Starting values for two traits](@ref).
 
@@ -422,7 +427,8 @@ rejects schedules that retain no draws before creating the output folder.
 For an ordinary fit, `chain_length` is the number of passes. Numeric and
 automatic fast blocks divide it by the block width and round down. Explicit
 block starts already count outer passes. Burn-in and both intervals below
-refer to these passes.
+refer to these passes. Check the [fast-block schedule](block_bayesc.md#Chain-length-and-saved-draws)
+printed before sampling to see how many draws the fit will retain.
 
 ```julia
 out = runMCMC(model, phenotypes;
@@ -524,7 +530,9 @@ annotations writes per-marker probabilities. These samples follow
 `output_samples_frequency` even if marker-effect traces are off. The disk
 check includes them, and metadata reports their estimated size separately
 as `estimated_marker_parameter_bytes`. Allow additional space for other
-outputs such as breeding values, summaries and a new Gram cache.
+outputs such as breeding values and summaries. Packed fast-block fits
+also [cache block cross-products](block_bayesc.md#Reusing-packed-block-cross-products)
+on disk by default.
 
 For large marker panels, `runMCMC(...; fast_blocks=...)` enables the generalized BayesR3 strategy for supported model paths. `fast_blocks` can be `true`, a numeric block size, or explicit block starts such as `[1, 501, 975]`. The default block mode is the exact sequential sweep. Set `independent_blocks=true` only when you intentionally want the approximate independent-block mode for block-level thread parallelism. See [Fast-block Gibbs sampling](block_bayesc.md) for algorithm details and speed/memory tradeoffs.
 For large panels, see [Memory and I/O for large genotype panels](large_genotype_data_streaming.md)

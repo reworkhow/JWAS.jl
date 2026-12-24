@@ -41,6 +41,12 @@ model = build_model("y1 = intercept + geno", R)
 out = runMCMC(model, phenotypes; output_folder="dense_cpu")
 ```
 
+If you already have a dense Julia matrix, pass it directly in place of
+`calls`. The default `copy_genotypes=true` preserves your original matrix.
+During a fit, `shared_genotypes=:auto` lets eligible dense BayesC models
+reuse rows for training and prediction. See [BayesC shared genotype memory](bayesc_shared_memory.md)
+for memory costs, cross-validation and in-place import.
+
 ### Prepare once for either packed workflow
 
 ```julia
