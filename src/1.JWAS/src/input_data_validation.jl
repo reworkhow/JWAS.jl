@@ -94,29 +94,29 @@ function errors_args(mme)
             end
             if Mi.storage_mode == :stream
                 if !(Mi.method in PACKED_MARKER_METHODS)
-                    error("storage=:stream supports BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP.")
+                    error("storage=:packed supports BayesA, BayesB, BayesC, BayesR, BayesL, and RR-BLUP.")
                 end
                 if mme.nModels > 1 && (Mi.method != "BayesC" || Mi.G.constraint)
-                    error("Multi-trait storage=:stream requires BayesC with constraint=false.")
+                    error("Multi-trait storage=:packed requires BayesC with constraint=false.")
                 end
                 if mme.MCMCinfo.double_precision == true
-                    error("storage=:stream MVP supports Float32 only (double_precision=false).")
+                    error("storage=:packed supports Float32 only (double_precision=false).")
                 end
                 if mme.MCMCinfo.single_step_analysis == true
-                    error("storage=:stream MVP does not support single_step_analysis.")
+                    error("storage=:packed does not support single_step_analysis.")
                 end
                 if mme.MCMCinfo.RRM != false
-                    error("storage=:stream MVP does not support random regression model (RRM).")
+                    error("storage=:packed does not support random regression model (RRM).")
                 end
                 if Mi.isGRM == true
-                    error("storage=:stream MVP does not support GRM/GBLUP inputs.")
+                    error("storage=:packed does not support GRM/GBLUP inputs.")
                 end
                 if mme.MCMCinfo.outputEBV == true
-                    printstyled("outputEBV is disabled for storage=:stream (MVP limitation).\n",bold=false,color=:red)
+                    printstyled("outputEBV is disabled for storage=:packed.\n",bold=false,color=:red)
                     mme.MCMCinfo.outputEBV = false
                 end
                 if mme.MCMCinfo.output_heritability == true
-                    printstyled("output_heritability is disabled for storage=:stream in MVP.\n",bold=false,color=:red)
+                    printstyled("output_heritability is disabled for storage=:packed.\n",bold=false,color=:red)
                     mme.MCMCinfo.output_heritability = false
                 end
             end
@@ -138,7 +138,7 @@ function errors_args(mme)
     if mme.M != 0
         n_stream = count(Mi->Mi.storage_mode == :stream,mme.M)
         if n_stream > 0 && length(mme.M) != 1
-            error("storage=:stream MVP supports one genotype category only.")
+            error("storage=:packed supports one genotype category only.")
         end
     end
     if mme.causal_structure != false && mme.nModels == 1

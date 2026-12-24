@@ -112,8 +112,8 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
     end
     ntraits > 0 || throw(ArgumentError("ntraits must be positive."))
 
-    if !(storage_mode in (:dense,:stream))
-        error("storage_mode must be :dense or :stream.")
+    if !(storage_mode in (:dense, :packed, :stream))
+        error("storage_mode must be :dense or :packed (alias :stream).")
     end
 
     # Use wider integers so large N*P products do not overflow on 64-bit Int.
@@ -152,7 +152,7 @@ function estimate_marker_memory(nObs::Integer,nMarkers::Integer;
         end
         bytes_XpRinvX  = block_sq_sum*bytes_per_val
     else
-        # Streaming MVP holds only O(N+P) marker working memory.
+        # Packed base storage is O(N+P). The caller adds device-specific workspace.
         bytes_decode_buffer = nObs128*bytes_per_val
         bytes_packed_row_buffer = Int128(cld(nObs,4))
         bytes_marker_means = nMarkers128*bytes_per_val
