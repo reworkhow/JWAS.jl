@@ -8,20 +8,44 @@ function marker_id_bytes(id)
     return Int128(ncodeunits(id)) + 1 + (quoted ? 2 + count(==('"'), id) : 0)
 end
 
+# Use the same decision for disk preflight and actual output. Legacy models,
+# including those without a probit configuration, keep their original pi file.
+function bayesc_trace_options(Mi)
+    if Mi.method == "BayesC" && Mi.ntraits == 1 && hasproperty(Mi, :annotations)
+        ann = Mi.annotations
+        if hasproperty(ann, :probit) && ann.probit isa BayesCProbit
+            return (; coefficients=true, pi=!ann.probit.compact)
+        end
+    end
+    return (; coefficients=false, pi=true)
+end
+
+function bayesc_trace_header(ann)
+    labels = ["intercept"; ["slope$i" for i in 1:(length(ann.coefficients)-1)];
+              "slope_variance"; "mean_inclusion"; "selected"]
+    return join(labels, ',')
+end
+
 function marker_trace_space(mme, draws, sem; format=:text)
     info = mme.MCMCinfo
     binary = format === :binary
     bytes_per_value = binary ? (info.double_precision ? 8 : 4) : (info.double_precision ? 26 : 16)
     sem_extra = Int128(0)
-    header_bytes = row_bytes = parameter_row_bytes = Int128(0)
+    header_bytes = row_bytes = parameter_row_bytes = parameter_header_bytes = Int128(0)
     for Mi in (mme.M == 0 ? () : mme.M)
-        # BayesA is represented as BayesB with fixed pi. Its variance file
-        # and single-trait annotated BayesC's pi file scale with marker count
+        # BayesA is represented as BayesB with fixed pi. Marker variances,
+        # pi and annotation coefficients use the parameter output schedule
         # even when the user disables the effect trace.
         if Mi.method == "BayesB"
             parameter_row_bytes += Int128(Mi.nMarkers) * Mi.ntraits^2 * 26
-        elseif Mi.method == "BayesC" && Mi.ntraits == 1 && Mi.annotations !== false
-            parameter_row_bytes += Int128(Mi.nMarkers) * 26 + 1
+        elseif Mi.method == "BayesC" && Mi.ntraits == 1 && hasproperty(Mi, :annotations) &&
+               Mi.annotations !== false && !isnothing(Mi.annotations)
+            opts = bayesc_trace_options(Mi)
+            opts.pi && (parameter_row_bytes += Int128(Mi.nMarkers) * 26 + 1)
+            if opts.coefficients
+                parameter_header_bytes += ncodeunits(bayesc_trace_header(Mi.annotations)) + 1
+                parameter_row_bytes += (Int128(length(Mi.annotations.coefficients)) + 3) * 26
+            end
         end
         draws == 0 && continue
         ntraits = info.RRM === false ? Mi.ntraits : size(info.RRM, 2)
@@ -45,7 +69,10 @@ function marker_trace_space(mme, draws, sem; format=:text)
         header_bytes += Int128(ntraits) * header
         row_bytes += Int128(ntraits) * nmarkers * bytes_per_value
     end
-    return (; row_bytes, header_bytes, parameter_row_bytes, estimated_bytes=header_bytes + draws * row_bytes + sem_extra)
+    space = (; row_bytes, header_bytes, parameter_row_bytes,
+             estimated_bytes=header_bytes + draws * row_bytes + sem_extra)
+    # Preserve all v3.6 keys and positions when there is no coefficient stream.
+    return iszero(parameter_header_bytes) ? space : (; space..., parameter_header_bytes)
 end
 
 function trace_available_bytes(path)
@@ -82,14 +109,16 @@ function plan_marker_traces(mme, requested, frequency, ratio, sem; format=:text,
     space = marker_trace_space(mme, draws, sem; format)
     estimated_bytes = space.estimated_bytes
     parameter_frequency = info.output_samples_frequency
-    parameter_bytes = div(passes, parameter_frequency) * space.parameter_row_bytes
+    header = get(space, :parameter_header_bytes, 0)
+    parameter_bytes = header + div(passes, parameter_frequency) * space.parameter_row_bytes
     total = estimated_bytes + parameter_bytes
     total > 0 && check_marker_trace_space(total, ratio, abspath(info.output_folder, ".."); disk_options...)
     if estimated_bytes >= MARKER_TRACE_WARNING_BYTES
         @warn "Marker-effect traces will use an estimated $(format_bytes_human(estimated_bytes)) for $draws draws. Continuing with the requested output schedule."
     end
     if parameter_bytes >= MARKER_TRACE_WARNING_BYTES
-        @warn "Per-marker variance or pi samples alone may use $(format_bytes_human(parameter_bytes)). These files follow output_samples_frequency even when marker-effect traces are disabled."
+        streams = header > 0 ? "Variance, pi or annotation" : "Per-marker variance or pi"
+        @warn "$streams samples alone may use $(format_bytes_human(parameter_bytes)). These files follow output_samples_frequency even when marker-effect traces are disabled."
     end
     return (; frequency, draws, ratio, format, buffer=UInt8[], space..., parameter_frequency, parameter_bytes)
 end
@@ -106,6 +135,7 @@ function check_marker_trace_progress(plan, pass, path; kwargs...)
     if trace_check_due(pass, plan.frequency, plan.row_bytes) ||
        trace_check_due(pass, plan.parameter_frequency, plan.parameter_row_bytes)
         remaining = plan.estimated_bytes - plan.header_bytes + plan.parameter_bytes -
+                    get(plan, :parameter_header_bytes, 0) -
                     div(pass - 1, plan.frequency) * plan.row_bytes -
                     div(pass - 1, plan.parameter_frequency) * plan.parameter_row_bytes
         check_marker_trace_space(remaining, plan.ratio, path; kwargs...)

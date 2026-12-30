@@ -340,6 +340,16 @@ end
 #location parameters defined by outputMCMCsamples() are saved
 #into files every output_samples_frequency iterations.
 ################################################################################
+function write_bayesc_annotation_draw(io, Mi)
+    ann = Mi.annotations
+    # Preserve the actual Float64 draws, including when the marker data are
+    # Float32. Inverting saved exclusion probabilities can lose extreme tails.
+    join(io, ann.coefficients, ',')
+    inclusion = mean(p -> 1.0 - Float64(p), Mi.π)
+    println(io, ',', ann.variance, ',', inclusion, ',', count(isone, Mi.δ[1]))
+    return nothing
+end
+
 """
     output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name="MCMC_samples")
 
@@ -369,7 +379,9 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
             end
         end
         push!(outvar,"marker_effects_variances"*"_"*Mi.name)
-        push!(outvar,"pi"*"_"*Mi.name)
+        opts = bayesc_trace_options(Mi)
+        opts.pi && push!(outvar, "pi_"*Mi.name)
+        opts.coefficients && push!(outvar, "annotation_"*Mi.name)
     end
  end
 
@@ -442,6 +454,9 @@ function output_MCMC_samples_setup(mme,nIter,output_samples_frequency,file_name=
   
   if mme.M !=0
     for Mi in mme.M
+        if bayesc_trace_options(Mi).coefficients
+            println(outfile["annotation_"*Mi.name], bayesc_trace_header(Mi.annotations))
+        end
         if mme.MCMCinfo.output_marker_effect_samples
             geno_names = mme.MCMCinfo.RRM == false ? Mi.trait_names : string.(mme.lhsVec)
             for (j, traiti) in enumerate(geno_names)
@@ -516,11 +531,15 @@ function output_MCMC_samples(mme,vRes,G0,
                   end
               end
           end
-          pi_output = collapse_pi_for_output(Mi, Mi.π)
-          writedlm(outfile["pi"*"_"*Mi.name],pi_output,',')
-          if !(typeof(pi_output) <: Number) #add a blank line
-              println(outfile["pi"*"_"*Mi.name])
+          opts = bayesc_trace_options(Mi)
+          if opts.pi
+              pi_output = collapse_pi_for_output(Mi, Mi.π)
+              writedlm(outfile["pi_"*Mi.name],pi_output,',')
+              if !(typeof(pi_output) <: Number) #add a blank line
+                  println(outfile["pi_"*Mi.name])
+              end
           end
+          opts.coefficients && write_bayesc_annotation_draw(outfile["annotation_"*Mi.name], Mi)
       end
     end
 

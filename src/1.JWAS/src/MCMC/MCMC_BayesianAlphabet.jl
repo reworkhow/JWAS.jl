@@ -1,7 +1,7 @@
 ################################################################################
 #MCMC for RR-BLUP, GBLUP, BayesABC, and conventional (no markers) methods
 ################################################################################
-function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
+function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
     ############################################################################
     chain_length             = mme.MCMCinfo.chain_length
     burnin                   = mme.MCMCinfo.burnin
@@ -233,6 +233,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                         end
                     elseif Mi.storage_mode === :stream
                         packed_bayesc_sweep!(packed_workspace,Mi,ycorr,mme.R.val,locus_effect_variances)
+                        isnothing(mixing) || mixing_path!(mixing,packed_workspace,Mi,ycorr,mme.R.val)
                     elseif fast_blocks == false
                         BayesABC!(Mi,ycorr,mme.R.val,locus_effect_variances)
                     else
@@ -290,7 +291,11 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing)
                 ########################################################################
                 if Mi.estimatePi == true
                     if has_marker_annotations(Mi)
-                        update_marker_annotation_model!(Mi)
+                        if isnothing(mixing)
+                            update_marker_annotation_model!(Mi)
+                        else
+                            centered_probit!(mixing.coefficients, Mi, Mi.annotations)
+                        end
                     elseif is_multi_trait
                         if Mi.method == "BayesR"
                             Mi.π = sample_bayesr_joint_pi(Mi.δ)

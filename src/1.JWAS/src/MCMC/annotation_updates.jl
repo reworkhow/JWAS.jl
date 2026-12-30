@@ -1,4 +1,5 @@
 include("annotation_coordinates.jl")
+include("probit_slice.jl")
 
 function has_marker_annotations(Mi)
     return Mi.annotations !== false
@@ -65,7 +66,7 @@ end
 BayesC binary annotation coefficient update.
 
 This uses the same coordinate update as the binary annotated BayesR steps:
-the intercept has a flat prior, while annotation slopes are shrunken by
+the intercept has a flat prior unless a proper prior is configured. Slopes are shrunken by
 `ann.variance`.
 """
 function gibbs_update_bayesc_binary_annotation_coefficients!(ann)
@@ -76,7 +77,7 @@ function gibbs_update_bayesc_binary_annotation_coefficients!(ann)
         ann.design_matrix,
         latent_residual,
         ann.variance,
-        ann.order, ann.shuffle_annotations, nothing, ann.work,
+        ann.order, ann.shuffle_annotations, nothing, ann.work, _probit_config(ann),
     )
     annotation_predict!(ann.mu, ann.design_matrix, ann.coefficients, ann.work)
     return nothing
@@ -96,7 +97,7 @@ After sampling the latent liabilities, we work with the residual
 `r = l - Xα`.
 
 Then each coefficient is updated by a standard scalar Gibbs step:
-- the intercept uses a flat prior
+- the intercept uses a flat prior by default or a configured Normal prior
 - slopes use `α_k ~ N(0, σ^2_α)`
 """
 function gibbs_update_binary_probit_annotation_coefficients!(coeffs::AbstractVector,
@@ -106,13 +107,19 @@ function gibbs_update_binary_probit_annotation_coefficients!(coeffs::AbstractVec
                                                              order=2:size(X, 2),
                                                              shuffle_annotations=false,
                                                              active=nothing,
-                                                             work=AnnotationWorkspace())
+                                                             work=AnnotationWorkspace(),
+                                                             probit=nothing)
     nobs = length(latent_residual)
     nobs == 0 && return nothing
 
     old_sample = coeffs[1]
     rhs = sum(latent_residual) + nobs * old_sample
     inv_lhs = 1.0 / nobs
+    if !isnothing(probit)
+        precision = inv(abs2(probit.intercept_sd))
+        rhs += precision * probit.intercept_mean
+        inv_lhs = inv(nobs + precision)
+    end
     ahat = inv_lhs * rhs
     coeffs[1] = randn() * sqrt(inv_lhs) + ahat
     latent_residual .+= old_sample - coeffs[1]
@@ -179,6 +186,7 @@ end
 """Sample the single-trait BayesC annotation model and refresh each marker's exclusion probability."""
 function update_bayesc_binary_annotation_model!(Mi)
     ann = Mi.annotations
+    ann isa ProbitAnnotations && return _configured_probit!(Mi, ann, ann.probit)
     # The liability sampler also sets the truncation bounds.
     sample_bayesc_binary_liabilities!(Mi)
     gibbs_update_bayesc_binary_annotation_coefficients!(ann)

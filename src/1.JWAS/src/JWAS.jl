@@ -14,6 +14,7 @@ const BAYESR_GAMMA = Float64[0.0, 0.01, 0.1, 1.0]
 #Models
 include("markers/annotation_validation.jl")
 include("markers/annotation_design.jl")
+include("markers/bayesc_probit.jl")
 include("types.jl")
 include("mcmc_schedule.jl")
 include("binary_marker_traces.jl")
@@ -40,6 +41,11 @@ include("markers/readgenotypes.jl")
 include("markers/BayesianAlphabet/BayesABC.jl")
 include("markers/packed_gram_cache.jl")
 include("markers/packed_fast_blocks_cpu.jl")
+include("markers/local_bayesc.jl")
+include("markers/packed_local_bayesc.jl")
+include("MCMC/centered_probit.jl")
+include("MCMC/staged_bayesc.jl")
+include("MCMC/better_mixing.jl")
 include("markers/BayesianAlphabet/BayesR.jl")
 include("markers/BayesianAlphabet/BayesC0L.jl")
 include("markers/BayesianAlphabet/GBLUP.jl")
@@ -69,6 +75,7 @@ include("input_data_validation.jl")
 #output
 include("output.jl")
 
+export BayesCProbit, LocalBayesC
 export build_model,set_covariate,set_random,add_genotypes,get_genotypes
 export prepare_packed_genotypes,prepare_streaming_genotypes
 export outputMCMCsamples,outputEBV,getEBV
@@ -126,6 +133,8 @@ end
             compute::Symbol                 = :cpu,
             packed_block_size::Int           = 256,
             packed_gram_cache                = :auto,
+            local_bayesc                    = nothing,
+            better_mixing::Bool             = false,
             memory_guard                    = :error,
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
@@ -206,6 +215,15 @@ end
     Both devices read the same packed file. The original keyword `packed_compute`
     remains supported. If you supply both names, their values must agree.
   * `packed_block_size` sets the tile width for ordinary Metal sweeps.
+  * `better_mixing=false` keeps the specified sampler and priors. The experimental
+    `true` option combines centered HMC, local marker exchanges and staged joint
+    moves. It requires single-trait annotated packed CPU BayesC, explicit
+    `BayesCProbit(slope_sd=...)`, `fast_blocks=16` and at least 500 burn-in passes.
+    See [Annotated BayesC](@ref) for restrictions and diagnostics.
+  * `local_bayesc=LocalBayesC()` adds local marker-set updates to the ordered
+    single-trait packed CPU BayesC sweep. The default `nothing` leaves it unchanged.
+    An explicit Gram cache path uses a second file with suffix `.shifted` when
+    the window origins differ.
   * `packed_gram_cache=:auto` saves and reuses the within-block Gram matrices for
     packed fast blocks on CPU and Metal. JWAS checks compatibility and available
     space and can continue in memory when automatic caching is unavailable.
@@ -248,6 +266,8 @@ function runMCMC(mme::MME,df;
                 packed_compute::Union{Nothing,Symbol} = nothing,
                 packed_block_size::Int           = 256,
                 packed_gram_cache::Union{Nothing,Symbol,AbstractString} = :auto,
+                local_bayesc::Union{Nothing,LocalBayesC} = nothing,
+                better_mixing::Bool             = false,
                 memory_guard                    = :error,
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
@@ -302,6 +322,16 @@ function runMCMC(mme::MME,df;
         (independent_blocks == false && RRM == false &&
          single_step_analysis == false && double_precision == false) ||
             throw(ArgumentError("$packed_mode requires sequential Float32 updates without RRM or single-step analysis."))
+    end
+    if RRM !== false && mme.M != 0 && any(mi -> mi.annotations isa ProbitAnnotations, mme.M)
+        throw(ArgumentError("BayesCProbit does not support random regression."))
+    end
+    if better_mixing
+        validate_better_mixing(mme, device, fast_blocks, independent_blocks,
+                               local_bayesc, burnin, heterogeneous_residuals, causal_structure)
+        local_bayesc = MIXING_LOCAL
+    elseif !isnothing(local_bayesc)
+        validate_local_bayesc(local_bayesc, mme, device, fast_blocks, independent_blocks)
     end
     if device === :metal
         if isdefined(Base, :get_extension)
@@ -584,7 +614,10 @@ function runMCMC(mme::MME,df;
                     cpu_ordinary_workspace_bytes(Mi.stream_backend)
                 elseif metal_extension === nothing
                     starts = mme.MCMCinfo.fast_blocks
-                    workspace_bytes = cpu_fast_block_workspace_bytes(Mi.stream_backend, starts)
+                    workspace_bytes = isnothing(local_bayesc) ?
+                        cpu_fast_block_workspace_bytes(Mi.stream_backend, starts) :
+                        packed_local_bytes(Mi.stream_backend, local_bayesc, Int(fast_blocks))
+                    better_mixing && (workspace_bytes += better_mixing_bytes(Mi))
                     if packed_multitrait
                         width, _ = fast_block_gram_shape(Mi.stream_backend, starts)
                         workspace_bytes += 2 * sizeof(Float64) * Int128(width) * mme.nModels
@@ -644,7 +677,9 @@ function runMCMC(mme::MME,df;
                 packed_gram_cache = AutoGramCache(disk_guard_ratio, output_folder,
                                                  trace.estimated_bytes + trace.parameter_bytes)
             end
-            setup_seconds = @elapsed packed_workspace = if metal_extension === nothing
+            setup_seconds = @elapsed packed_workspace = if !isnothing(local_bayesc)
+                PackedLocalBayesC(backend, local_bayesc, Int(fast_blocks), packed_gram_cache)
+            elseif metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             elseif packed_multitrait
                 if packed_fast_blocks
@@ -660,9 +695,24 @@ function runMCMC(mme::MME,df;
             println("Packed $compute_label workspace setup completed in ", round(setup_seconds; digits=3), " seconds.")
         end
         try
-            mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
+            if better_mixing
+                ann = only(mme.M).annotations
+                mixing = BetterMixing(packed_workspace, ann)
+                mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
+                mixing_report!(mme.output, mixing, ann)
+            else
+                mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
+            end
+            if packed_workspace isa PackedLocalBayesC
+                w = packed_workspace
+                mme.output["Local BayesC"] = DataFrame(
+                    width=[w.config.width], rounds=[w.config.rounds], every=[w.config.every],
+                    sweeps=[w.sweep], local_passes=[w.local_passes], attempts=[w.attempts],
+                    changes=[w.changes], setup_seconds=[setup_seconds],
+                    workspace_bytes=[packed_local_bytes(w.plain.backend, w.config, w.inner)])
+            end
         finally
-            if packed_workspace isa Union{CPUPackedOrdinaryWorkspace,CPUPackedFastBlockWorkspace}
+            if packed_workspace isa Union{CPUPackedOrdinaryWorkspace,CPUPackedFastBlockWorkspace,PackedLocalBayesC}
                 release_cpu_buffers!(packed_workspace)
             end
         end

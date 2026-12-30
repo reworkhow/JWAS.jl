@@ -161,6 +161,9 @@ function finalize_marker_annotation_setup!(genotypei::Genotypes)
     end
 
     if genotypei.method == "BayesC"
+        if !isnothing(_probit_config(genotypei.annotations)) && genotypei.ntraits != 1
+            throw(ArgumentError("BayesCProbit supports single-trait models only."))
+        end
         if genotypei.ntraits == 1
             initialize_bayesc_single_trait_annotations!(genotypei)
         elseif genotypei.ntraits > 1
@@ -197,7 +200,8 @@ function initialize_bayesc_single_trait_annotations!(genotypei::Genotypes)
     end
 
     design_matrix = genotypei.annotations.design_matrix
-    genotypei.annotations = MarkerAnnotations(design_matrix; shuffle_annotations=genotypei.annotations.shuffle_annotations)
+    genotypei.annotations = MarkerAnnotations(design_matrix; shuffle_annotations=genotypei.annotations.shuffle_annotations,
+                                                probit=_probit_config(genotypei.annotations))
     initialize_bayesc_single_trait_annotation_coefficients!(genotypei.annotations, start_pi)
     genotypei.π = start_pi
     return nothing
@@ -332,7 +336,7 @@ function validate_bayesc_mt_start_row(start_row::AbstractVector{<:Real})
     return nothing
 end
 
-function initialize_bayesc_single_trait_annotation_coefficients!(ann::MarkerAnnotations, start_pi::AbstractVector{<:Real})
+function initialize_bayesc_single_trait_annotation_coefficients!(ann::Union{MarkerAnnotations,ProbitAnnotations}, start_pi::AbstractVector{<:Real})
     start_inclusion = clamp(mean(1 .- Float64.(start_pi)), eps(Float64), 1 - eps(Float64))
     ann.coefficients .= 0.0
     ann.coefficients[1] = quantile(Normal(), start_inclusion)
