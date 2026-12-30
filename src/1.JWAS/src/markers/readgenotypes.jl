@@ -107,18 +107,18 @@ function annotation_starting_pi(annotation_matrix, method, Pi, nmarkers::Integer
     return fill(Float64(Pi), nmarkers)
 end
 
-function setup_marker_probabilities!(geno, annotations, Pi, annotation_storage, shuffle_annotations)
+function setup_marker_probabilities!(geno, annotations, Pi, annotation_storage, shuffle_annotations, probit=nothing)
     geno.pi_omitted = Pi === nothing
     if Pi === nothing
         Pi = initial_marker_pi(geno.method, 1, nothing)
     end
     geno.π = annotation_starting_pi(annotations, geno.method, Pi, geno.nMarkers)
     geno.annotation_start_pi = annotations === false ? false : copy_pi_input(geno.π)
-    geno.annotations = build_marker_annotations(annotations, geno.method, geno.π; annotation_storage, shuffle_annotations)
+    geno.annotations = build_marker_annotations(annotations, geno.method, geno.π; annotation_storage, shuffle_annotations, probit)
     return nothing
 end
 
-function build_marker_annotations(annotations, method, Pi; annotation_storage=:auto, shuffle_annotations=false)
+function build_marker_annotations(annotations, method, Pi; annotation_storage=:auto, shuffle_annotations=false, probit=nothing)
     if annotations === false
         return false
     end
@@ -136,7 +136,7 @@ function build_marker_annotations(annotations, method, Pi; annotation_storage=:a
             throw(ArgumentError("Two-trait annotated BayesR Pi probabilities must sum to one."))
     end
     # Defer the joint probability matrix until build_model knows the trait count.
-    return MarkerAnnotations(design_matrix; shuffle_annotations)
+    return MarkerAnnotations(design_matrix; shuffle_annotations, probit)
 end
 
 function bayesr_single_trait_annotations(design_matrix, Pi; shuffle_annotations=false)
@@ -234,6 +234,7 @@ O3,0,0,2,1,1
 * `annotation_storage=:auto` stores binary annotations as indices, numeric columns with at most 25%
   nonzeros as sparse values, and the rest as dense Float64 columns. Use `:dense` for an explicit
   Float64 design including the intercept. This setting is independent of genotype `storage`.
+* `annotation_sampler=BayesCProbit()` enables a proper intercept prior and a binary probit slice update. See [`BayesCProbit`](@ref).
 * `shuffle_annotations=false` keeps input order. With `true`, each nonempty probit regression
   samples the intercept first and randomly permutes the slopes. Output stays in input order.
 * For unconstrained multi-trait BayesC, sampler `:I` is the default and changes one trait's inclusion
@@ -269,9 +270,23 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
                        annotations = false,
                        annotation_storage::Symbol = :auto,
                        shuffle_annotations::Bool = false,
+                       annotation_sampler::Union{Nothing,BayesCProbit} = nothing,
                        multi_trait_sampler::Symbol = :I,
                        copy_genotypes::Bool = true,
                        storage::Symbol = :dense)
+    if !isnothing(annotation_sampler)
+        method == "BayesC" && annotations !== false && estimatePi === true ||
+            throw(ArgumentError("BayesCProbit requires annotated BayesC with estimatePi=true."))
+        if !isnothing(Pi)
+            valid_pi(p) = p isa Real && isfinite(p) && 0 <= p <= 1
+            (Pi isa AbstractVector ? all(valid_pi, Pi) : valid_pi(Pi)) ||
+                throw(ArgumentError("BayesCProbit needs finite starting Pi probabilities in [0,1]."))
+        end
+        if annotation_sampler.sampler in (:auto,:slice,:mean)
+            annotations isa AbstractMatrix && all(x -> x == 0 || x == 1, annotations) ||
+                throw(ArgumentError("The grouped sampler requires binary annotations."))
+        end
+    end
     annotation_storage in (:auto, :dense) ||
         throw(ArgumentError("annotation_storage must be :auto or :dense."))
     if G !== false
@@ -326,7 +341,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
         genotypes.genetic_variance = Variance(G_is_marker_variance ? false : G, df,false,estimate_variance,estimate_scale,constraint)
         genotypes.method     = method
         genotypes.estimatePi = estimatePi
-        setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
+        setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations, annotation_sampler)
         genotypes.multi_trait_sampler = multi_trait_sampler
 
         println("Genotype information:")
@@ -477,7 +492,7 @@ function get_genotypes(file::Union{AbstractString,Array{Float64,2},Array{Float32
     
     genotypes.method     = method
     genotypes.estimatePi = estimatePi
-    setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations)
+    setup_marker_probabilities!(genotypes, annotation_matrix, Pi, annotation_storage, shuffle_annotations, annotation_sampler)
     genotypes.multi_trait_sampler = multi_trait_sampler
 
     println("Genotype information:")

@@ -192,7 +192,8 @@ mutable struct MarkerAnnotations
                                nsteps::Integer=1,
                                nclasses::Integer=2,
                                coefficients=nothing,
-                               snp_pi=nothing)
+                               snp_pi=nothing,
+                               probit::Union{Nothing,BayesCProbit}=nothing)
         # get_genotypes has already assembled the design with an intercept.
         # It is read-only across chains, unlike the latent variables below.
         matrix = design_matrix isa HybridAnnotationDesign ? design_matrix : convert(Matrix{Float64}, design_matrix)
@@ -200,13 +201,16 @@ mutable struct MarkerAnnotations
         coeffs = coefficients === nothing ? (nsteps == 1 ? zeros(Float64, ncols) : zeros(Float64, ncols, nsteps)) : coefficients
         mean_coeffs, mean_coeffs2 = _posterior_moments(coeffs)
         thresholds = nsteps == 1 ? Float64[-Inf, 0.0, Inf] : [Float64[-Inf, 0.0, Inf] for _ in 1:nsteps]
+        if !isnothing(probit) && !isnothing(probit.slope_sd)
+            variance = abs2(probit.slope_sd)
+        end
         step_variance = nsteps == 1 ? Float64(variance) : fill(Float64(variance), nsteps)
         liabilities = nsteps == 1 ? zeros(Float64, nrows) : zeros(Float64, nrows, nsteps)
         mu = zero(liabilities)
         lower = nsteps == 1 ? fill(-Inf, nrows) : fill(-Inf, nrows, nsteps)
         upper = nsteps == 1 ? fill(Inf, nrows) : fill(Inf, nrows, nsteps)
         class_priors = snp_pi === nothing ? false : snp_pi
-        new(matrix,
+        state = new(matrix,
             coeffs,
             mean_coeffs,
             mean_coeffs2,
@@ -222,8 +226,29 @@ mutable struct MarkerAnnotations
             nsteps,
             nclasses,
             class_priors)
+        return isnothing(probit) ? state : ProbitAnnotations(state, probit, nothing)
     end
 end
+
+# A configured sampler owns its extra state. In particular, do not add fields
+# to the v3.6 MarkerAnnotations record used by ordinary and serialized models.
+mutable struct ProbitAnnotations
+    state::MarkerAnnotations
+    probit::BayesCProbit
+    groups::Union{Nothing,ProbitGroups}
+end
+function Base.getproperty(a::ProbitAnnotations, k::Symbol)
+    k in (:state, :probit, :groups) && return getfield(a, k)
+    return getproperty(getfield(a, :state), k)
+end
+function Base.setproperty!(a::ProbitAnnotations, k::Symbol, value)
+    k in (:state, :probit, :groups) && return setfield!(a, k, value)
+    return setproperty!(getfield(a, :state), k, value)
+end
+Base.propertynames(::ProbitAnnotations, private::Bool=false) =
+    (fieldnames(MarkerAnnotations)..., :probit, :groups, (private ? (:state,) : ())...)
+_probit_config(ann) = nothing
+_probit_config(ann::ProbitAnnotations) = ann.probit
 
 # mutable struct DF
 #     residual::AbstractFloat

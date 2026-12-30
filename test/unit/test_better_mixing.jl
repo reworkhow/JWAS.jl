@@ -1,0 +1,141 @@
+using Test, JWAS, Random, DataFrames, CSV
+
+@testset "Opt-in mixing with packed single-trait BayesC" begin
+    mktempdir() do root
+        rng = MersenneTwister(31819)
+        n, m = 69, 393   # Partial last block and windows on both grids
+        ids = ["row$i" for i in 1:n]
+        markers = ["snp$i" for i in 1:m]
+        X = rand(rng, 0:2, n, m)
+        X[:,386] = X[:,2]
+        X[5,35] = 9
+        file = joinpath(root,"genotypes.csv")
+        CSV.write(file, hcat(DataFrame(ID=ids), DataFrame(X,markers)))
+        packed = prepare_packed_genotypes(file; quality_control=false,
+                                          output_prefix=joinpath(root,"G"))
+        data = DataFrame(ID=ids, y=randn(rng,n))
+        A = Float64[isodd(j ÷ k) for j in 1:m, k in (1,4,7)]
+        prior = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5,slope_sd=0.2)
+
+        function withmodel(f, config; estimate_variance=true, residual=true)
+            global mixing_test_term = get_genotypes(packed,0.02; storage=:packed, method="BayesC",
+                Pi=0.985, G_is_marker_variance=true, estimate_variance, estimatePi=true,
+                annotations=A, annotation_sampler=config)
+            model = nothing
+            try
+                model = build_model("y = intercept + mixing_test_term",1.0; estimate_variance=residual)
+                return f(model)
+            finally
+                isnothing(model) || close(model)
+                close(mixing_test_term)
+            end
+        end
+
+        @testset "Reject changes of prior or computation before creating output" begin
+            invalid = joinpath(root,"invalid")
+            opts = (; better_mixing=true, burnin=500, chain_length=16*520, fast_blocks=16,
+                    output_folder=invalid, output_samples_frequency=1)
+            for cfg in (nothing, BayesCProbit(), BayesCProbit(slope_sd=0.2,sweeps=2),
+                        (BayesCProbit(slope_sd=0.2,sampler=s) for s in (:mean,:slice,:liability))...)
+                withmodel(cfg) do model
+                    @test_throws ArgumentError runMCMC(model, copy(data); opts...)
+                end
+            end
+            for extra in ((;estimate_variance=false), (;residual=false))
+                withmodel(prior; extra...) do model
+                    @test_throws ArgumentError runMCMC(model, copy(data); opts...)
+                end
+            end
+            withmodel(prior) do model
+                for extra in ((;fast_blocks=false), (;fast_blocks=8), (;fast_blocks=true),
+                        (;fast_blocks=[1,17]), (;burnin=499), (;local_bayesc=LocalBayesC()),
+                        (;compute=:metal), (;independent_blocks=true), (;double_precision=true),
+                        (;heterogeneous_residuals=true), (;single_step_analysis=true))
+                    @test_throws ArgumentError runMCMC(model, copy(data); merge(opts,extra)...)
+                end
+                @test_throws TypeError runMCMC(model, copy(data); opts...,better_mixing=:light)
+            end
+            @test !ispath(invalid)
+        end
+
+        function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, kwargs...)
+            folder = joinpath(root,label)
+            withmodel(cfg) do model
+                out = runMCMC(model,copy(data); chain_length=16*passes,burnin,seed,fast_blocks=16,
+                    output_folder=folder, output_samples_frequency=frequency,
+                    output_marker_effect_samples=false,outputEBV=false,output_heritability=false,
+                    printout_model_info=false,packed_gram_cache=nothing,kwargs...)
+                next = rand(UInt64,4)
+                mi = only(model.M)
+                ann = mi.annotations
+                @test only(mi.α) == only(mi.β) .* only(mi.δ)
+                if haskey(out,"Better mixing")
+                    @test cfg === ann.probit
+                    @test ann.variance == cfg.slope_sd^2
+                    @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
+                    @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
+                    @test sum(ann.groups.selected) == count(isone,only(mi.δ))
+                    meta = only(eachrow(out["MCMC metadata"]))
+                    @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,frequency))
+                    summary = only(eachrow(out["Better mixing"]))
+                    @test summary.adaptation_passes == 500
+                    @test summary.inner_block_width == 16
+                    @test summary.hmc_attempts == passes
+                    @test 0 < summary.hmc_accepted <= passes
+                    @test summary.global_stages == 24 && summary.slope_stages == 8
+                    @test 0 < summary.global_accepted <= summary.global_attempts
+                    @test 0 < summary.slope_accepted <= summary.slope_attempts
+                    @test summary.global_attempts + summary.slope_attempts == passes-1
+                    @test only(out["Local BayesC"].local_passes) == passes-1
+                    @test only(out["Local BayesC"].rounds) == 8
+                    rule = out["Better mixing slopes"]
+                    @test rule.slope == 1:3
+                    @test rule.prevalence ≈ vec(sum(A,dims=1)) ./ m
+                    @test sum(rule.probability) ≈ 1 && minimum(rule.probability) >= 0.05/3
+                    @test all(0 .<= rule.center .<= 1) && all(0.06 .<= rule.step .<= 0.2)
+                    for name in ("Better mixing","Better mixing slopes")
+                        @test CSV.read(joinpath(folder, replace(name," "=>"_")*".txt"),DataFrame) == out[name]
+                    end
+                    draws = CSV.read(joinpath(folder,"MCMC_samples_annotation_mixing_test_term.txt"),DataFrame)
+                    @test nrow(draws) == meta.retained_draws
+                    @test draws.selected[end] == count(isone,only(mi.δ))
+                    @test all(draws.slope_variance .== cfg.slope_sd^2)
+                    return (;rule,draws,next,summary=out["Better mixing"])
+                end
+                @test !haskey(out,"Local BayesC") && !haskey(out,"Better mixing slopes")
+                if isnothing(cfg)
+                    @test typeof(ann) === JWAS.MarkerAnnotations
+                    @test fieldnames(typeof(ann)) == (:design_matrix,:coefficients,:mean_coefficients,
+                        :mean_coefficients2,:variance,:liability,:mu,:thresholds,:lower_bound,
+                        :upper_bound,:shuffle_annotations,:order,:work,:nsteps,:nclasses,:snp_pi)
+                    @test keys(model.MCMCinfo.marker_trace) == (:frequency,:draws,:ratio,:format,:buffer,
+                        :row_bytes,:header_bytes,:parameter_row_bytes,:estimated_bytes,:parameter_frequency,:parameter_bytes)
+                    @test isfile(joinpath(folder,"MCMC_samples_pi_mixing_test_term.txt"))
+                end
+                return (files=Dict(name=>read(joinpath(folder,name)) for name in readdir(folder)),next=next)
+            end
+        end
+        @testset "Fresh workspace, fixed adaptation boundary, reproducibility" begin
+            short = fit("short",prior,512;better_mixing=true)
+            long = fit("long",prior,524;better_mixing=true)
+            @test short.rule == long.rule
+            @test short.draws == long.draws[1:12,:]
+            @test long == fit("repeat",prior,524;better_mixing=true)
+            thinned = fit("thinned",prior,524;better_mixing=true,burnin=504,frequency=4)
+            @test thinned.rule == long.rule
+            @test thinned.draws == long.draws[8:4:24,:]
+            @test thinned.next == long.next
+            @test fit("newseed",prior,524;better_mixing=true,seed=178).draws != long.draws
+        end
+        @testset "Default equals false, with and without an explicit prior" begin
+            for (i,cfg) in enumerate((nothing,prior))
+                base = fit("base$i",cfg,12;burnin=2)
+                @test base == fit("false$i",cfg,12;burnin=2,better_mixing=false)
+                if cfg === prior
+                    slice = BayesCProbit(sampler=:slice,intercept_mean=-2.1,intercept_sd=0.5,slope_sd=0.2)
+                    @test base == fit("slice",slice,12;burnin=2)
+                end
+            end
+        end
+    end
+end

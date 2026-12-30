@@ -3,6 +3,12 @@
 This folder contains reproducible benchmark scripts for large-data streaming
 BayesC performance and memory studies.
 
+## Experimental better mixing for annotated BayesC
+
+The [benchmark](reports/2026-12-30-better-mixing.md) and
+[reproduction instructions](better_mixing/README.md) cover seeded backward
+compatibility, the four-marker posterior check and four-chain diagnostics.
+
 ## Multi-trait BayesC posterior checks
 
 The [posterior validation report](reports/2026-12-21-bayesc-posterior/README.md)
