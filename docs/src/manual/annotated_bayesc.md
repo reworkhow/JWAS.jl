@@ -46,7 +46,7 @@ If you supply a vector of exclusion probabilities, the first marker sweep
 uses each marker's value and the intercept uses the mean inclusion probability.
 Specify `Pi=0.0` to start with all markers included.
 
-During MCMC, JWAS alternates between:
+The legacy MCMC algorithm alternates between these steps.
 
 1. sampling marker inclusion indicators and marker effects using current `π_j`
 2. sampling latent liabilities for the annotation model
@@ -108,6 +108,251 @@ unchanged. Shuffling changes the random draws consumed by a chain. Even with
 fixed order, small rounding differences between dense and sparse sums can
 lead to different draws later in a chain. Keep storage, order and seed fixed
 when reproducing a run.
+
+## Sampling rare inclusions
+
+For a new single-trait analysis, use [`BayesCProbit`](@ref) to give the
+intercept a proper Normal prior. The following example assumes a binary
+annotation matrix `A` with one row per raw marker. Choose the prior using
+scientific information available before fitting.
+
+```julia
+using JWAS
+config = BayesCProbit(sampler=:slice, intercept_mean=0.0, intercept_sd=1.0)
+genotypes = get_genotypes("genotypes.txt", G; method="BayesC",
+    Pi=0.99, estimatePi=true, annotations=A,
+    annotation_sampler=config, shuffle_annotations=true)
+```
+
+For zero-valued annotations, a standard Normal intercept induces a uniform
+prior on the baseline inclusion probability. It can put substantial mass
+on dense models. `Pi` sets the initial exclusion probability and can affect
+JWAS's calibration of the prior for marker variance. It does **not** set
+the probit intercept prior. With `slope_sd=nothing` each pass samples the
+shared slope variance. Supplying a positive `slope_sd` fixes it and changes
+the model. Compare samplers with identical priors and marker settings.
+
+!!! warning "Legacy intercept prior"
+    Omitting `annotation_sampler` retains the legacy flat intercept for
+    reproducibility. In joint BayesC the empty marker model has positive
+    likelihood. For any finite slopes, its probability tends to one as
+    the intercept tends to minus infinity. The resulting integral against
+    a flat prior diverges. Clipping probabilities leaves a positive tail
+    and cannot fix this. A proper intercept prior removes this problem.
+
+- `sampler=:auto` uses the grouped slice update by default and permits
+  `better_mixing=true` with a fixed slope SD.
+- `sampler=:liability` uses the latent Gaussian update with the configured
+  proper prior. It also supports continuous annotations.
+- `sampler=:slice` requires binary columns. It integrates out the latent
+  liabilities while conditioning on the **current** marker indicators.
+  Identical rows share one predictor. A row profile with `k` inclusions
+  among `n` markers contributes `k log(p) + (n-k) log(1-p)`, up to a constant,
+  with `p` the probit inclusion probability. Stepping out and shrinking a
+  slice updates each coefficient. The probability sent to the marker update
+  is bounded away from zero and one at machine precision. With few repeated
+  profiles the computational savings may be small.
+- `sampler=:mean` also requires binary columns. It separates the average
+  inclusion probability over the fitted SNPs from annotation enrichment.
+  The intercept remains random. A scalar slice update in the intercept
+  coordinate changes average inclusion. A joint Hamiltonian update then
+  changes the slopes at fixed average inclusion, solving for the intercept
+  each time. Its Metropolis correction includes the inverse Jacobian of
+  the transformation. This preserves the specified intercept and slope
+  priors. A direct prior on average inclusion would change the model.
+  The slope order is irrelevant to this joint update. As with `:slice`,
+  the SNP inclusion indicators are held fixed during each annotation update.
+  Monitor their total and the marker variance separately. This change of
+  coordinates cannot by itself ensure rapid movement of the marker set.
+- `sweeps` repeats the conditional update with the same indicators. It
+  does not add independent marker draws. Fast blocks update annotations
+  once per outer pass by default, regardless of the inner block length.
+
+Configured fits write `MCMC_samples_annotation_<term>.txt` at the parameter
+sample frequency. The comma-separated columns are the intercept, slopes in
+input order, shared slope variance, mean inclusion probability across markers,
+and realized count of selected markers. Keep the mapping from column number
+to annotation name. Use `compact=false` to also write the individual marker
+probabilities. Posterior mean per-marker exclusion probabilities are still
+available in the returned output.
+
+Check several independent chains on the **same phenotype**, including
+rank-normalized split R-hat and bulk and tail ESS for each slope, the
+intercept, inclusion level, and variance components. Exclude fixed values
+from the diagnostics. Inspect the uncertainty of the effects themselves.
+Even a well-mixed chain can have little information about a rare feature.
+
+```@docs
+BayesCProbit
+```
+
+## Joint updates of local marker sets
+
+With one continuous trait, one packed BayesC term and unit weights, an
+optional [`LocalBayesC`](@ref) update can help when chains choose different
+nearby SNPs. The annotation sampler and the marker update are separate
+choices. For example, given `model` with packed genotypes and phenotype
+data `df`, this requests 4,500 outer passes and saves 4,000 draws.
+
+```julia
+output = runMCMC(model, df; compute=:cpu, fast_blocks=16,
+    independent_blocks=false, chain_length=16*4500, burnin=500,
+    output_samples_frequency=1, output_marker_effect_samples=false,
+    local_bayesc=LocalBayesC(width=384, rounds=4, every=1))
+output["Local BayesC"]
+```
+
+Use genomic order so that nearby markers can exchange positions. The
+window width counts markers and must be a multiple of the integer fast
+block size. The last window can be shorter. The first pass initializes
+indicators with the usual fast blocks. On subsequent scheduled passes
+choose one of two origins at random, offset by half a window rounded down
+to whole fast blocks. In each window, condition on the current effects
+outside it. Each auxiliary draw keeps the whole active set or drops one
+member, choosing uniformly among these options. Given the retained set
+of size `k`, consider keeping it or adding any one candidate, including
+the SNP just removed. Each candidate gets its inclusion odds times its
+conditional Bayes factor times `(k+1)/(k+2)`. The last factor accounts for
+the auxiliary draw. The Bayes factor integrates over retained effects.
+After the last round, draw the active effects jointly. Run the ordinary
+fast blocks in the window, then carry its total change into the individual
+residual before advancing. This retains dependence across windows.
+
+Packed calls are read once per pass. Both updates share the current
+projection and within-window cross-products. Two origins use up to
+`8 * marker_count * width` bytes for Float32 cross-products in addition
+to a shared tile and scratch space. The default automatic cache keys
+each partition separately. An explicit cache path also uses a file with
+suffix `.shifted` for the second origin. The output records the window
+settings, number of passes, count of auxiliary draws and how often they
+changed the set. Multiple changes can cancel. Use multi-chain diagnostics
+to decide how long to run and compare effective draws per unit time.
+With many selected sites per window, factoring a dense matrix of their
+cross-products at each round can be expensive. Benchmark smaller windows
+for dense models. The default `local_bayesc=nothing` retains the original sweep.
+
+```@docs
+LocalBayesC
+```
+
+## Experimental joint mixing for annotated BayesC
+
+`runMCMC` defaults to `better_mixing=false`. Existing calls can omit the option.
+It does not select a block size or supply priors. The original annotation
+model is available by omitting `annotation_sampler`. Specifying
+`BayesCProbit` is a separate modeling decision that gives the intercept a
+proper prior. Use the **same explicit prior** in both arms of a sampler
+comparison.
+
+The example assumes a centered packed panel called `panel`, a phenotype
+table with columns `ID` and `y`, and a binary matrix `A` aligned by marker ID
+to the raw marker order before QC. Align and verify those IDs before dropping
+the marker ID column. The example's prior SDs are illustrative. Choose them
+before examining validation outcomes.
+
+```julia
+using JWAS
+
+prior = BayesCProbit(intercept_mean=-2.3263478740408408,
+                     intercept_sd=0.5, slope_sd=0.2)
+genotypes = get_genotypes("panel"; method="BayesC", storage=:packed,
+    annotations=A, annotation_sampler=prior, Pi=0.99,
+    estimatePi=true, estimate_variance=true)
+
+function run_chain(phenotypes, seed, enabled)
+    model = build_model("y = intercept + genotypes")
+    try
+        runMCMC(model, copy(phenotypes); seed=seed, compute=:cpu,
+            fast_blocks=16, better_mixing=enabled,
+            chain_length=16*(500+24_000), burnin=500,
+            output_samples_frequency=1, output_marker_effect_samples=false,
+            output_folder="fit_$(enabled)_$(seed)")
+    finally
+        close(model)
+    end
+end
+
+try
+    for seed in 101:104
+        out = run_chain(phenotypes, seed, true)
+        println(out["Better mixing"])
+    end
+finally
+    close(genotypes)
+end
+```
+
+For a matched baseline, use `run_chain(phenotypes, seed, false)` inside
+the same `try` block, before closing the genotypes. With the default
+`BayesCProbit(sampler=:auto, ...)`, this uses the grouped slice sampler
+and the same coefficient priors. The legacy flat intercept and sampled
+slope variance define a different comparison.
+
+### Supported fits
+
+- Use one continuous trait and one centered packed BayesC term with at
+  least 384 markers, unit residual weights, Float32 computation on CPU and
+  sequential `fast_blocks=16`. Keep the markers in genomic order.
+- Use at least one nonconstant binary feature. The columns including the
+  intercept must have full rank. A fixed positive common `slope_sd`, a
+  proper Normal intercept prior, `sampler=:auto` and `sweeps=1` are required.
+- Estimate inclusion, marker variance and residual variance. Keep the
+  prior scale fixed. Explicit `local_bayesc`, independent blocks, random
+  regression, single-step analysis and structural equations are unsupported.
+  Unsupported combinations raise an error. The sampler never silently
+  changes a prior, block size or burn-in period.
+
+### What one outer pass does
+
+1. Update the individual-level residual and markers with the existing
+   ordered 16-marker blocks. From pass two, add eight local exchanges in
+   each 384-marker window, with a randomized choice of window origin.
+2. From pass two, make **one** staged proposal. With probability 0.45 it
+   moves the probit intercept and marker variance together over 24 stages.
+   Otherwise it moves a slope with a compensating intercept offset and
+   variance change over eight stages. The proposed path also redraws SNP
+   indicators and effects. Both paths carry the same individual residual
+   across windows. Each path is accepted or rejected as a unit.
+3. Update the centered intercept by slice sampling and all slopes jointly
+   by Hamiltonian Monte Carlo, with a full curvature matrix. Transform the
+   joint prior and report coefficients on the original scale. The usual
+   marker and residual variance updates still run.
+
+Adaptation uses passes 101–500. Offsets, proposal sizes and slope selection
+probabilities freeze after pass 500 even with a longer burn-in. A fixed
+uniform component gives all slopes positive proposal probability. The
+warm-up uses training outcomes only. Grouping combines identical annotation
+rows exactly. The grouped design and variance path require additional
+memory when profiles are mostly unique. The additional staged scan reads
+packed markers again on each eligible pass.
+
+### Reading the results
+
+With integer block size 16, the example requests 392,000 iterations for
+24,500 outer passes. The first 500 are discarded. One complete block
+receives 16 inner sweeps and a short final block receives its own width
+in sweeps. Local rounds, leapfrog steps and intermediate stages do not
+count as saved draws. A longer run may be needed on a new panel.
+
+- `out["MCMC metadata"]` reports the actual passes and saved draws.
+  `out["Local BayesC"]` describes local moves and the local workspace.
+  `out["Better mixing"]` counts HMC and both types of staged proposals
+  including burn-in. `out["Better mixing slopes"]` gives the frozen
+  settings in annotation input order. Slope probabilities are conditional
+  on choosing the slope branch.
+- For the example term, `MCMC_samples_annotation_genotypes.txt` contains
+  the probit intercept, slopes, fixed slope variance, mean inclusion
+  probability and selected count. Use the separate marker variance and
+  residual variance traces too. Compare at least four independent seeds
+  for one phenotype and one prior. An example diagnostic rule requires
+  rank-normalized split and folded R-hat below 1.01, bulk and tail ESS
+  each at least 400 and mean MCSE at most 10% of posterior SD for every
+  varying quantity. Do not include the fixed slope variance.
+- Acceptance rates alone cannot establish convergence. Check stability
+  of individual marker probabilities separately, particularly for nearby
+  markers with indistinguishable genotypes. Strong feature overlap can
+  leave large uncertainty even for well-mixed draws. Performance on a
+  whole-genome panel needs separate validation.
 
 ## Dense Example
 

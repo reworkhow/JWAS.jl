@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## Unreleased
+
+- Add experimental `better_mixing=true` for single-trait annotated packed
+  CPU BayesC with ordered 16-marker blocks. The default is `false`.
+  See [Annotated BayesC](docs/src/manual/annotated_bayesc.md) for explicit
+  prior setup, supported inputs, warm-up and diagnostics.
+- Add optional `BayesCProbit` and `LocalBayesC` configurations, compact
+  coefficient traces and separate proposal counts. Existing model calls
+  retain their original priors and output schedules.
+
 ## v3.6.0 — 2026-12-23
 
 - Use `prepare_packed_genotypes`, `storage=:packed` and `compute=:cpu` or

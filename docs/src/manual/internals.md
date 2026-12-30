@@ -17,5 +17,6 @@ Pages = ["internals.md"]
 ```@autodocs
 Modules = [JWAS,JWAS.PedModule]
 Order   = [:function, :type]
+Filter = item -> item !== JWAS.BayesCProbit && item !== JWAS.LocalBayesC
 ```
 -->
