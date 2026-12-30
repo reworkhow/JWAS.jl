@@ -35,7 +35,7 @@ using Test, JWAS, Random, DataFrames, CSV
             invalid = joinpath(root,"invalid")
             opts = (; better_mixing=true, burnin=500, chain_length=16*520, fast_blocks=16,
                     output_folder=invalid, output_samples_frequency=1)
-            for cfg in (nothing, BayesCProbit(), BayesCProbit(slope_sd=0.2,sweeps=2),
+            for cfg in (nothing, BayesCProbit(sweeps=2), BayesCProbit(slope_sd=0.2,sweeps=2),
                         (BayesCProbit(slope_sd=0.2,sampler=s) for s in (:mean,:slice,:liability))...)
                 withmodel(cfg) do model
                     @test_throws ArgumentError runMCMC(model, copy(data); opts...)
@@ -71,7 +71,7 @@ using Test, JWAS, Random, DataFrames, CSV
                 @test only(mi.α) == only(mi.β) .* only(mi.δ)
                 if haskey(out,"Better mixing")
                     @test cfg === ann.probit
-                    @test ann.variance == cfg.slope_sd^2
+                    @test isfinite(ann.variance) && ann.variance > 0
                     @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
                     @test sum(ann.groups.selected) == count(isone,only(mi.δ))
@@ -99,7 +99,13 @@ using Test, JWAS, Random, DataFrames, CSV
                     draws = CSV.read(joinpath(folder,"MCMC_samples_annotation_mixing_test_term.txt"),DataFrame)
                     @test nrow(draws) == meta.retained_draws
                     @test draws.selected[end] == count(isone,only(mi.δ))
-                    @test all(draws.slope_variance .== cfg.slope_sd^2)
+                    @test last(draws.slope_variance) == ann.variance
+                    if isnothing(cfg.slope_sd)
+                        @test allunique(draws.slope_variance)
+                        @test all(x -> isfinite(x) && x > 0, draws.slope_variance)
+                    else
+                        @test all(draws.slope_variance .== cfg.slope_sd^2)
+                    end
                     return (;rule,draws,next,summary=out["Better mixing"])
                 end
                 @test !haskey(out,"Local BayesC") && !haskey(out,"Better mixing slopes")
@@ -116,6 +122,9 @@ using Test, JWAS, Random, DataFrames, CSV
             end
         end
         @testset "Fresh workspace, fixed adaptation boundary, reproducibility" begin
+            estimated = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5)
+            e = fit("estimated",estimated,524;better_mixing=true)
+            @test e == fit("estimated_repeat",estimated,524;better_mixing=true)
             short = fit("short",prior,512;better_mixing=true)
             long = fit("long",prior,524;better_mixing=true)
             @test short.rule == long.rule
@@ -128,7 +137,7 @@ using Test, JWAS, Random, DataFrames, CSV
             @test fit("newseed",prior,524;better_mixing=true,seed=178).draws != long.draws
         end
         @testset "Default equals false, with and without an explicit prior" begin
-            for (i,cfg) in enumerate((nothing,prior))
+            for (i,cfg) in enumerate((nothing,prior,BayesCProbit()))
                 base = fit("base$i",cfg,12;burnin=2)
                 @test base == fit("false$i",cfg,12;burnin=2,better_mixing=false)
                 if cfg === prior

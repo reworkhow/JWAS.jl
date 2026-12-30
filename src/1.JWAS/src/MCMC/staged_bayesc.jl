@@ -166,10 +166,11 @@ function staged_bayesc!(rng, w::PackedLocalBayesC, geno, r, R, axis::Int,
     g, cfg = ann.groups, ann.probit
     1 <= axis <= length(ann.coefficients) && 1 <= stages < length(s.variance) ||
         throw(ArgumentError("Invalid staged BayesC direction or stage count."))
-    G.estimate_variance && !G.estimate_scale && cfg.slope_sd !== nothing ||
-        throw(ArgumentError("The staged move requires estimated marker variance with fixed scale and fixed slope SD."))
+    G.estimate_variance && !G.estimate_scale ||
+        throw(ArgumentError("The staged move requires estimated marker variance with fixed scale."))
+    slope_variance = isnothing(cfg.slope_sd) ? ann.variance : cfg.slope_sd^2
     v, df, scale = Float64(G.val), Float64(G.df), Float64(G.scale)
-    all(x -> isfinite(x) && x > 0, (v,df,scale,Float64(R),step)) && isfinite(center) ||
+    all(x -> isfinite(x) && x > 0, (v,df,scale,Float64(R),step,slope_variance)) && isfinite(center) ||
         throw(ArgumentError("Invalid staged BayesC variance, prior or step."))
     α, β, δ = only(geno.α), only(geno.β), only(geno.δ)
     shift = step*(0.25+1.5*rand(rng))*(rand(rng,Bool) ? 1.0 : -1.0)
@@ -183,7 +184,7 @@ function staged_bayesc!(rng, w::PackedLocalBayesC, geno, r, R, axis::Int,
     ratio = -0.5*u*(2*(a-cfg.intercept_mean)+u)/(cfg.intercept_sd^2) -
             0.5*df*(log(vn/v)+scale*(inv(vn)-inv(v)))
     if axis != 1
-        ratio -= 0.5*shift*(2*ann.coefficients[axis]+shift)/cfg.slope_sd^2
+        ratio -= 0.5*shift*(2*ann.coefficients[axis]+shift)/slope_variance
     end
     copyto!(s.residual,r)
     copyto!(s.alpha,α)

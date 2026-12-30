@@ -141,7 +141,7 @@ the model. Compare samplers with identical priors and marker settings.
     and cannot fix this. A proper intercept prior removes this problem.
 
 - `sampler=:auto` uses the grouped slice update by default and permits
-  `better_mixing=true` with a fixed slope SD.
+  `better_mixing=true` with either a fixed or an estimated common slope variance.
 - `sampler=:liability` uses the latent Gaussian update with the configured
   proper prior. It also supports continuous annotations.
 - `sampler=:slice` requires binary columns. It integrates out the latent
@@ -294,8 +294,9 @@ slope variance define a different comparison.
   least 384 markers, unit residual weights, Float32 computation on CPU and
   sequential `fast_blocks=16`. Keep the markers in genomic order.
 - Use at least one nonconstant binary feature. The columns including the
-  intercept must have full rank. A fixed positive common `slope_sd`, a
-  proper Normal intercept prior, `sampler=:auto` and `sweeps=1` are required.
+  intercept must have full rank. Use a proper Normal intercept prior,
+  `sampler=:auto` and `sweeps=1`. Omit `slope_sd` to estimate a common
+  variance, or pass a positive SD to fix it as in the example.
 - Estimate inclusion, marker variance and residual variance. Keep the
   prior scale fixed. Explicit `local_bayesc`, independent blocks, random
   regression, single-step analysis and structural equations are unsupported.
@@ -310,13 +311,18 @@ slope variance define a different comparison.
 2. From pass two, make **one** staged proposal. With probability 0.45 it
    moves the probit intercept and marker variance together over 24 stages.
    Otherwise it moves a slope with a compensating intercept offset and
-   variance change over eight stages. The proposed path also redraws SNP
+   marker variance change over eight stages. The proposed path also redraws SNP
    indicators and effects. Both paths carry the same individual residual
    across windows. Each path is accepted or rejected as a unit.
 3. Update the centered intercept by slice sampling and all slopes jointly
    by Hamiltonian Monte Carlo, with a full curvature matrix. Transform the
-   joint prior and report coefficients on the original scale. The usual
-   marker and residual variance updates still run.
+   joint prior and report coefficients on the original scale.
+4. With `slope_sd=nothing`, draw the shared slope variance given the new
+   slopes. For K slopes this is (2 + sum of squared slopes) divided by an
+   independent chi-squared draw with K + 2 degrees of freedom. The intercept
+   is excluded. This uses the existing inverse-gamma prior with shape 1
+   and scale 1. The probit liability error variance remains one. The
+   marker variance and phenotype residual variance have separate updates.
 
 Adaptation uses passes 101–500. Offsets, proposal sizes and slope selection
 probabilities freeze after pass 500 even with a longer burn-in. A fixed
@@ -341,13 +347,20 @@ count as saved draws. A longer run may be needed on a new panel.
   settings in annotation input order. Slope probabilities are conditional
   on choosing the slope branch.
 - For the example term, `MCMC_samples_annotation_genotypes.txt` contains
-  the probit intercept, slopes, fixed slope variance, mean inclusion
+  the probit intercept, slopes, common slope variance, mean inclusion
   probability and selected count. Use the separate marker variance and
   residual variance traces too. Compare at least four independent seeds
   for one phenotype and one prior. An example diagnostic rule requires
   rank-normalized split and folded R-hat below 1.01, bulk and tail ESS
   each at least 400 and mean MCSE at most 10% of posterior SD for every
-  varying quantity. Do not include the fixed slope variance.
+  varying quantity. Include the common slope variance only when estimated.
+- When estimating the common slope variance, include medians and quantiles.
+  The inverse-gamma(1, 1) prior has an infinite mean. With binary annotations
+  and uncertain marker selection, even a proper posterior can retain that
+  tail. For example, when all slopes are negative, increasing their scale
+  cannot lower the empty marker model probability. Its likelihood is
+  positive. In this setting, sample means and mean MCSE for the variance
+  are descriptive only. Slope second moments may also be infinite.
 - Acceptance rates alone cannot establish convergence. Check stability
   of individual marker probabilities separately, particularly for nearby
   markers with indistinguishable genotypes. Strong feature overlap can

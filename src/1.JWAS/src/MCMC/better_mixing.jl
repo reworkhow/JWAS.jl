@@ -22,8 +22,8 @@ function validate_better_mixing(mme, device, fast_blocks, independent_blocks,
         !mi.G.estimate_scale && mme.R.estimate_variance || throw(ArgumentError(
         "better_mixing needs centered packed genotypes, estimatePi=true, estimated marker and residual variances, and fixed marker prior scale."))
     cfg = _probit_config(mi.annotations)
-    !isnothing(cfg) && !isnothing(cfg.slope_sd) || throw(ArgumentError(
-        "Specify binary annotations and annotation_sampler=BayesCProbit(slope_sd=...) with a proper intercept prior. better_mixing never replaces the legacy prior."))
+    !isnothing(cfg) || throw(ArgumentError(
+        "Specify binary annotations and annotation_sampler=BayesCProbit(...) with a proper intercept prior. better_mixing never replaces the legacy prior."))
     cfg.sampler === :auto && cfg.sweeps == 1 || throw(ArgumentError(
         "better_mixing requires BayesCProbit(sampler=:auto, sweeps=1). Remove conflicting sampler settings."))
     size(mi.annotations.design_matrix,2) > 1 ||
