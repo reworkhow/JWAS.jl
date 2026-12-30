@@ -121,6 +121,12 @@ println()
 
         @testset "Annotated BayesC" begin
             include(joinpath(@__DIR__, "unit", "test_annotated_bayesc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_bayesc_probit.jl"))
+            include(joinpath(@__DIR__, "unit", "test_local_bayesc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_packed_local_bayesc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_centered_probit.jl"))
+            include(joinpath(@__DIR__, "unit", "test_staged_bayesc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_better_mixing.jl"))
         end
 
         @testset "Annotated BayesR" begin
