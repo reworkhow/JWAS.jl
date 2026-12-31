@@ -23,6 +23,14 @@ can shorten the run for a smoke test. See the [benchmark](../reports/2026-12-30-
 for the convergence criteria and limitations. The exact test exercises a
 separate four-SNP target with known residual variance.
 
+To exercise the automatic prior, append `--automatic` to each `fit.jl` call
+and choose a fresh output directory for each chain. This omits the
+annotation sampler argument. The diagnostic script checks the reported
+standard Normal intercept and adds the estimated common slope variance
+as a 42nd quantity. Keep these runs separate from the fixed-SD benchmark.
+Both the intercept prior and the slope variance specification change.
+The mean MCSE is descriptive for the heavy-tailed variance prior.
+
 ## Legacy compatibility
 
 This directory contains a synthetic public-API regression test. It requires two independent JWAS source checkouts with their environments installed, the same Julia binary and BLAS settings for both, and Python 3. Run from here. Use fresh output directories each time.

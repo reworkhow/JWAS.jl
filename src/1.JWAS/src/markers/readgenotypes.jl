@@ -234,9 +234,13 @@ O3,0,0,2,1,1
 * `annotation_storage=:auto` stores binary annotations as indices, numeric columns with at most 25%
   nonzeros as sparse values, and the rest as dense Float64 columns. Use `:dense` for an explicit
   Float64 design including the intercept. This setting is independent of genotype `storage`.
-* `annotation_sampler=BayesCProbit()` enables a proper intercept prior and a binary probit slice update. See [`BayesCProbit`](@ref).
-* `shuffle_annotations=false` keeps input order. With `true`, each nonempty probit regression
-  samples the intercept first and randomly permutes the slopes. Output stays in input order.
+* `annotation_sampler=BayesCProbit()` gives the binary probit intercept a standard
+  Normal prior and estimates the common slope variance. With `better_mixing=true`
+  this configuration is automatic. Otherwise omitting it keeps the legacy model.
+  See [`BayesCProbit`](@ref) for explicit overrides.
+* `shuffle_annotations=true` permutes the slopes for coordinate updates after
+  sampling the intercept. Joint slope updates ignore this option. Output stays
+  in input order.
 * For unconstrained multi-trait BayesC, sampler `:I` is the default and changes one trait's inclusion
   indicator at a time. It requires that the states with positive probability be reachable from one another
   by such changes. Use `:auto` to select sampler `:II` when this condition fails, or `:II` to always

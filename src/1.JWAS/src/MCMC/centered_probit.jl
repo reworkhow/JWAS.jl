@@ -11,8 +11,8 @@ struct CenteredProbit
 end
 
 function CenteredProbit(g::ProbitGroups, cfg::BayesCProbit)
-    cfg.sweeps == 1 && !isnothing(cfg.slope_sd) ||
-        throw(ArgumentError("Centered BayesC requires one sweep and a fixed slope_sd."))
+    cfg.sweeps == 1 ||
+        throw(ArgumentError("Centered BayesC requires one sweep."))
     n, p = length(g.group), length(g.columns) - 1
     n > 0 && p > 0 || throw(ArgumentError("Centered BayesC requires binary annotations."))
     X = zeros(length(g.total), p + 1)
@@ -33,7 +33,10 @@ function CenteredProbit(g::ProbitGroups, cfg::BayesCProbit)
     # induced cross terms in the precision are essential for the raw priors.
     T = Matrix{Float64}(I, p+1, p+1)
     T[1, 2:end] .= .-shift
-    raw_precision = [inv(cfg.intercept_sd^2); fill(inv(cfg.slope_sd)^2, p)]
+    # An estimated variance starts at one. Its conditional precision is
+    # refreshed from the live chain before each update.
+    ridge = isnothing(cfg.slope_sd) ? 1.0 : inv(cfg.slope_sd)^2
+    raw_precision = [inv(cfg.intercept_sd^2); fill(ridge, p)]
     P = Matrix(Symmetric(T' * Diagonal(raw_precision) * T))
     center = zeros(p+1)
     center[1] = cfg.intercept_mean
@@ -136,6 +139,17 @@ function centered_probit!(st::CenteredProbit, mi, ann)
     c = ann.coefficients::Vector{Float64}
     length(c) == length(st.center) && all(isfinite, c) ||
         throw(ArgumentError("Invalid annotation coefficients for centered BayesC."))
+    estimate = isnothing(ann.probit.slope_sd)
+    if estimate
+        # Only the slope diagonal varies in T' * Diagonal(precisions) * T.
+        # Rebuild from the raw prior each pass so changes cannot accumulate.
+        v = ann.variance
+        isfinite(v) && v > 0 && isfinite(inv(v)) ||
+            throw(ArgumentError("Expected a finite positive annotation slope variance."))
+        for j in eachindex(st.shift)
+            st.precision[j+1,j+1] = st.precision[1,1]*st.shift[j]^2 + inv(v)
+        end
+    end
     _group_response!(g, only(mi.δ))
     b = copy(c)
     @views b[1] += dot(st.shift, c[2:end])
@@ -149,5 +163,8 @@ function centered_probit!(st::CenteredProbit, mi, ann)
     @views c[1] = b[1] - dot(st.shift, c[2:end])
     _mean_predictors!(g, c)
     _scatter_probit!(g, ann.mu, mi.π)
+    # Gibbs update on the raw slopes only. The next staged move holds this
+    # variance fixed, and uses it in the conditional slope prior.
+    estimate && sample_bayesc_binary_annotation_effect_variance!(ann)
     return nothing
 end

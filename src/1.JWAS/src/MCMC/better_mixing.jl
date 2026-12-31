@@ -1,5 +1,5 @@
-# The only supported recipe combines three transitions. The prior is part
-# of the genotype model. Turning this option on never constructs a new prior.
+# The improved sampler uses the explicit probit prior when supplied.
+# Otherwise it wraps the existing annotation state for this run only.
 const MIXING_WARMUP = 500
 const MIXING_LOCAL = LocalBayesC(width=384, rounds=8, every=1)
 const MIXING_GLOBAL_STAGES = 24
@@ -21,14 +21,33 @@ function validate_better_mixing(mme, device, fast_blocks, independent_blocks,
     mi.stream_backend.centered && mi.estimatePi && mi.G.estimate_variance &&
         !mi.G.estimate_scale && mme.R.estimate_variance || throw(ArgumentError(
         "better_mixing needs centered packed genotypes, estimatePi=true, estimated marker and residual variances, and fixed marker prior scale."))
-    cfg = _probit_config(mi.annotations)
-    !isnothing(cfg) && !isnothing(cfg.slope_sd) || throw(ArgumentError(
-        "Specify binary annotations and annotation_sampler=BayesCProbit(slope_sd=...) with a proper intercept prior. better_mixing never replaces the legacy prior."))
-    cfg.sampler === :auto && cfg.sweeps == 1 || throw(ArgumentError(
+    ann = mi.annotations
+    ann isa Union{MarkerAnnotations,ProbitAnnotations} &&
+        size(ann.design_matrix, 2) > 1 && _binary_probit_design(ann.design_matrix) ||
+        throw(ArgumentError("better_mixing requires one or more binary annotation columns."))
+    if ann isa MarkerAnnotations
+        all(p -> isfinite(p) && 0 <= p <= 1, mi.π) ||
+            throw(ArgumentError("better_mixing needs finite starting Pi probabilities in [0,1]."))
+        return ProbitAnnotations(ann, BayesCProbit(), nothing)
+    end
+    ann.probit.sampler === :auto && ann.probit.sweeps == 1 || throw(ArgumentError(
         "better_mixing requires BayesCProbit(sampler=:auto, sweeps=1). Remove conflicting sampler settings."))
-    size(mi.annotations.design_matrix,2) > 1 ||
-        throw(ArgumentError("better_mixing needs at least one binary annotation column."))
     return nothing
+end
+
+# Trace planning and sampling must see the same compact trace policy. Keep
+# the fitted coefficients in the original state without changing the prior
+# of a later ordinary fit, including when setup or sampling throws.
+function with_mixing_annotations(f, mme, automatic)
+    isnothing(automatic) && return f()
+    mi = only(mme.M)
+    original = mi.annotations
+    try
+        mi.annotations = automatic
+        return f()
+    finally
+        mi.annotations = original
+    end
 end
 
 # Allow for an all-unique design in the memory guard. This includes grouped
@@ -153,6 +172,10 @@ end
 function mixing_report!(out, s, ann)
     t = s.tuning
     t.frozen || error("better_mixing adaptation did not complete.")
+    cfg = ann.probit
+    prior = isnothing(cfg.slope_sd) ? "InverseGamma(1, 1)" : "Fixed SD $(cfg.slope_sd)"
+    out["Better mixing prior"] = DataFrame(intercept_mean=[cfg.intercept_mean],
+        intercept_sd=[cfg.intercept_sd], slope_variance_prior=[prior])
     out["Better mixing"] = DataFrame(
         adaptation_passes=[MIXING_WARMUP], inner_block_width=[16],
         hmc_attempts=[ann.groups.moves[1]], hmc_accepted=[ann.groups.moves[2]],

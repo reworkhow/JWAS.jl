@@ -217,8 +217,10 @@ end
   * `packed_block_size` sets the tile width for ordinary Metal sweeps.
   * `better_mixing=false` keeps the specified sampler and priors. The experimental
     `true` option combines centered HMC, local marker exchanges and staged joint
-    moves. It requires single-trait annotated packed CPU BayesC, explicit
-    `BayesCProbit(slope_sd=...)`, `fast_blocks=16` and at least 500 burn-in passes.
+    moves. It requires single-trait packed CPU BayesC with binary annotations,
+    `fast_blocks=16` and at least 500 burn-in passes. If no annotation sampler
+    was specified, `true` uses `BayesCProbit()` with a standard Normal intercept
+    and estimated common slope variance. An explicit prior takes precedence.
     See [Annotated BayesC](@ref) for restrictions and diagnostics.
   * `local_bayesc=LocalBayesC()` adds local marker-set updates to the ordered
     single-trait packed CPU BayesC sweep. The default `nothing` leaves it unchanged.
@@ -326,9 +328,10 @@ function runMCMC(mme::MME,df;
     if RRM !== false && mme.M != 0 && any(mi -> mi.annotations isa ProbitAnnotations, mme.M)
         throw(ArgumentError("BayesCProbit does not support random regression."))
     end
+    automatic_probit = nothing
     if better_mixing
-        validate_better_mixing(mme, device, fast_blocks, independent_blocks,
-                               local_bayesc, burnin, heterogeneous_residuals, causal_structure)
+        automatic_probit = validate_better_mixing(mme, device, fast_blocks, independent_blocks,
+            local_bayesc, burnin, heterogeneous_residuals, causal_structure)
         local_bayesc = MIXING_LOCAL
     elseif !isnothing(local_bayesc)
         validate_local_bayesc(local_bayesc, mme, device, fast_blocks, independent_blocks)
@@ -439,8 +442,10 @@ function runMCMC(mme::MME,df;
     mme.MCMCinfo.chain_length = schedule.passes
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
     mme.MCMCinfo.block_summary = schedule.block_summary
-    trace = plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
-                               disk_guard_ratio, causal_structure !== false; format=marker_trace_format)
+    trace = with_mixing_annotations(mme, automatic_probit) do
+        plan_marker_traces(mme, output_marker_effect_samples, marker_trace_frequency,
+                           disk_guard_ratio, causal_structure !== false; format=marker_trace_format)
+    end
     mme.MCMCinfo.marker_trace = trace
 
     mkdir(output_folder)
@@ -696,10 +701,12 @@ function runMCMC(mme::MME,df;
         end
         try
             if better_mixing
-                ann = only(mme.M).annotations
-                mixing = BetterMixing(packed_workspace, ann)
-                mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
-                mixing_report!(mme.output, mixing, ann)
+                with_mixing_annotations(mme, automatic_probit) do
+                    ann = only(mme.M).annotations
+                    mixing = BetterMixing(packed_workspace, ann)
+                    mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
+                    mixing_report!(mme.output, mixing, ann)
+                end
             else
                 mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
             end

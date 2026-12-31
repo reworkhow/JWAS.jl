@@ -1,0 +1,5 @@
+# Estimating the common annotation slope variance
+
+Keep the existing opt-in BayesC probit model. When the user requests better mixing with a proper intercept and omits slope_sd, use the same Gaussian ridge hierarchy as configured JWAS. Maintain a unit probit error variance and a separate intercept prior. Condition on the current common slope variance during the centered update, including the transformed intercept cross terms. Given K raw slopes draw (2 + sum of squared slopes) divided by an independent chi-square with K + 2 degrees of freedom. Use the current variance when scoring a staged slope move. Leave the marker variance and phenotype residual updates alone.
+
+Preserve the exact fixed-SD path, default better_mixing=false, and existing restrictions on data and priors. Test the conditional, staged target, invariant distribution against numerical integration, and fixed-path reproducibility. Check four independent chains on real milk, including the variance as a distinct convergence diagnostic. Use the previously fixed-SD runs as a different prior model, with matching posterior summaries for the common quantities.

@@ -8,7 +8,31 @@ using JWAS, Test, Distributions, Statistics, LinearAlgebra, Random
     delta = [0,1,0,0,0,0,1, 1,1,0,1,0, 1,0,1]
     cfg = BayesCProbit(intercept_mean=-0.72, intercept_sd=0.52, slope_sd=0.35)
     groups = JWAS.ProbitGroups(X)
-    @test_throws ArgumentError JWAS.CenteredProbit(groups, BayesCProbit())
+    @testset "Estimated ridge variance conditions on slopes, excluding the intercept" begin
+        prior = BayesCProbit(intercept_mean=-0.72,intercept_sd=0.52)
+        ann = JWAS.MarkerAnnotations(X; probit=prior)
+        ann.groups = JWAS.ProbitGroups(X)
+        st = JWAS.CenteredProbit(ann.groups, prior)
+        mi = (; δ=[copy(delta)], π=zeros(length(delta)))
+        transform = Matrix{Float64}(I,3,3)
+        transform[1,2:end] .= .-st.shift
+        for v in (0.04, 10., 0.03, 1.)
+            ann.variance = v
+            JWAS.centered_probit!(st, mi, ann)
+            @test st.precision ≈ transform' * Diagonal([inv(0.52^2),inv(v),inv(v)]) * transform
+            @test isfinite(ann.variance) && ann.variance > 0 && ann.variance != v
+        end
+        ann.coefficients .= [88., 1., -2.]
+        Random.seed!(723)
+        expected = 7.0 / rand(Chisq(4.0))
+        Random.seed!(723)
+        JWAS.sample_bayesc_binary_annotation_effect_variance!(ann)
+        @test ann.variance == expected
+        for v in (0., -1., Inf, NaN)
+            ann.variance = v
+            @test_throws ArgumentError JWAS.centered_probit!(st, mi, ann)
+        end
+    end
     @test_throws ArgumentError JWAS.CenteredProbit(groups, BayesCProbit(sweeps=2, slope_sd=0.5))
     @test_throws ArgumentError JWAS.CenteredProbit(JWAS.ProbitGroups(ones(8,2)), cfg)
 

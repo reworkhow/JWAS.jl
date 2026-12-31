@@ -105,22 +105,47 @@ def read_chain(path):
     slope_names = [f"slope{i+1}" for i in range(36)]
     if header != ["intercept", *slope_names, "slope_variance", "mean_inclusion", "selected"]:
         raise ValueError(f"Unexpected annotation columns in {path}")
-    if a.shape != (d,40) or not np.all(a[:,37] == 0.2**2):
-        raise ValueError(f"Unexpected draw count or slope prior in {path}")
+    if a.shape != (d,40) or not np.isfinite(a).all():
+        raise ValueError(f"Unexpected draw count or nonfinite coefficient in {path}")
+    # Older fixed-SD runs predate the prior report. An automatic fit must
+    # identify its prior, and its variance must actually vary.
+    settings = path / "Better_mixing_prior.txt"
+    estimated = False
+    if settings.exists():
+        with settings.open() as stream:
+            prior, = csv.DictReader(stream)
+        estimated = prior["slope_variance_prior"] == "InverseGamma(1, 1)"
+        intercept = (float(prior["intercept_mean"]), float(prior["intercept_sd"]))
+        expected = (0, 1) if estimated else (ndtri(0.01), 0.5)
+        if not np.allclose(intercept, expected, rtol=0, atol=1e-12):
+            raise ValueError(f"Unexpected intercept prior in {path}")
+        if not estimated and prior["slope_variance_prior"] != "Fixed SD 0.2":
+            raise ValueError(f"Unexpected slope prior in {path}")
+    if estimated:
+        if np.any(a[:,37] <= 0) or np.ptp(a[:,37]) == 0:
+            raise ValueError(f"Invalid estimated slope variance in {path}")
+    elif not np.all(a[:,37] == 0.2**2):
+        raise ValueError(f"Unexpected fixed slope variance in {path}")
     v = np.loadtxt(path / "MCMC_samples_marker_effects_variances_genotypes.txt")
     r = np.loadtxt(path / "MCMC_samples_residual_variance.txt", skiprows=1)
     if v.shape != (d,) or r.shape != (d,) or not np.all((v>0) & (r>0)):
         raise ValueError(f"Invalid variance traces in {path}")
-    names = header[:37] + header[-2:] + ["marker_variance","residual_variance"]
-    return names, np.column_stack([a[:,:37], a[:,-2:], v, r])
+    if not estimated:
+        header.pop(37)
+        a = np.delete(a, 37, axis=1)
+    return header + ["marker_variance","residual_variance"], np.column_stack([a, v, r])
 
 
 def main(paths):
     if len(paths) != 4 or len(set(paths)) != 4:
         raise ValueError("Supply four different output directories from fit.jl")
     chains = []
+    names = None
     for path in paths:
-        names, values = read_chain(path)
+        current, values = read_chain(path)
+        if names is not None and current != names:
+            raise ValueError("Do not combine estimated and fixed variance fits")
+        names = current
         if any(np.array_equal(values, previous) for previous in chains):
             raise ValueError("Repeated chain, check seeds")
         chains.append(values)

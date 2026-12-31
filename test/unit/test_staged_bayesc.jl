@@ -18,7 +18,7 @@ function staged_dense_reference(rng,X,y,R,design,geno,w,axis,center,step,L)
     a,b,d = copy(only(geno.α)),copy(only(geno.β)),copy(only(geno.δ))
     function target(l)
         logpdf(Normal(cfg.intercept_mean,cfg.intercept_sd),c[l][1]) +
-        sum(logpdf.(Normal(0,cfg.slope_sd),c[l][2:end])) +
+        sum(logpdf.(Normal(0,sqrt(ann.variance)),c[l][2:end])) +
         logpdf(InverseGamma(G.df/2,G.df*G.scale/2),V[l]) + log(V[l]) +
         sum(logpdf.(Bernoulli.(p[l]),d)) + sum(logpdf.(Normal(0,sqrt(V[l])),b)) -
         sum(abs2,y-X*a)/(2R)
@@ -93,11 +93,17 @@ end
                 decisions = Set{Tuple{Bool,Bool}}()
                 seek(io,3)
                 rng = MersenneTwister(14232)
-                for _ in 1:12, axis in 1:3, L in (1,8,24)
+                for ktrial in 1:24, axis in 1:3, L in (1,8,24)
                     geno,r = deepcopy(base),copy(r0)
+                    if ktrial > 12
+                        geno.annotations.probit = BayesCProbit(intercept_mean=-0.6,intercept_sd=0.7)
+                        geno.annotations.variance = isodd(ktrial) ? 0.06 : 1.7
+                    end
+                    v = geno.annotations.variance
                     ref_rng = copy(rng)
                     ref = staged_dense_reference(ref_rng,X,y,0.85,D,geno,w,axis,0.31,0.55,L)
                     res = JWAS.staged_bayesc!(rng,w,geno,r,0.85,axis,0.31,0.55,L,s)
+                    @test geno.annotations.variance == v
                     @test res.ratio ≈ ref.ratio atol=1e-5
                     @test res.accepted == ref.accepted
                     @test res.shift == ref.jump
