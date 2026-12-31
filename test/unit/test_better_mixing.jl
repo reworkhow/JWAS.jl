@@ -75,7 +75,8 @@ using Test, JWAS, Random, DataFrames, CSV
             @test !ispath(invalid)
         end
 
-        function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, inputs=(;), kwargs...)
+        function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, inputs=(;),
+                     expected_prior="InverseGamma(3, 0.08)", kwargs...)
             folder = joinpath(root,label)
             withmodel(cfg; inputs...) do model
                 original = only(model.M).annotations
@@ -101,7 +102,7 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test settings.intercept_mean == resolved.intercept_mean
                     @test settings.intercept_sd == resolved.intercept_sd
                     @test settings.slope_variance_prior == (isnothing(resolved.slope_sd) ?
-                          "InverseGamma(1, 1)" : "Fixed SD $(resolved.slope_sd)")
+                          expected_prior : "Fixed SD $(resolved.slope_sd)")
                     @test isfinite(ann.variance) && ann.variance > 0
                     @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
@@ -162,6 +163,19 @@ using Test, JWAS, Random, DataFrames, CSV
                 @test auto == explicit
             end
             fit("expanded",BayesCProbit(compact=false),524;better_mixing=true)
+        end
+        @testset "Sampling mode selects only the implicit variance prior" begin
+            current = BayesCProbit(slope_variance_prior=(shape=3, scale=0.08))
+            legacy = BayesCProbit(slope_variance_prior=(shape=1, scale=1))
+            custom = BayesCProbit(slope_variance_prior=(shape=2.25, scale=0.15))
+            default = fit("default_ig",nothing,512;better_mixing=true)
+            @test default == fit("explicit_ig",current,512;better_mixing=true)
+            old = fit("old_ig",legacy,512;better_mixing=true,expected_prior="InverseGamma(1, 1)")
+            new = fit("custom_ig",custom,512;better_mixing=true,expected_prior="InverseGamma(2.25, 0.15)")
+            @test old.draws != default.draws && new.draws != old.draws && new.draws != default.draws
+            ordinary = fit("ordinary",BayesCProbit(),12;burnin=2)
+            @test ordinary == fit("ordinary_ig",legacy,12;burnin=2,better_mixing=false)
+            @test ordinary != fit("ordinary_custom",custom,12;burnin=2)
         end
         @testset "Fresh workspace, fixed adaptation boundary, reproducibility" begin
             estimated = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5)

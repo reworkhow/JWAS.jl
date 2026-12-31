@@ -110,17 +110,19 @@ def read_chain(path):
     # Older fixed-SD runs predate the prior report. An automatic fit must
     # identify its prior, and its variance must actually vary.
     settings = path / "Better_mixing_prior.txt"
+    slope_prior = "Fixed SD 0.2"
     estimated = False
     if settings.exists():
         with settings.open() as stream:
             prior, = csv.DictReader(stream)
-        estimated = prior["slope_variance_prior"] == "InverseGamma(1, 1)"
+        slope_prior = prior["slope_variance_prior"]
+        estimated = slope_prior in ("InverseGamma(1, 1)", "InverseGamma(3, 0.08)")
+        if not estimated and slope_prior != "Fixed SD 0.2":
+            raise ValueError(f"Unexpected slope prior in {path}")
         intercept = (float(prior["intercept_mean"]), float(prior["intercept_sd"]))
         expected = (0, 1) if estimated else (ndtri(0.01), 0.5)
         if not np.allclose(intercept, expected, rtol=0, atol=1e-12):
             raise ValueError(f"Unexpected intercept prior in {path}")
-        if not estimated and prior["slope_variance_prior"] != "Fixed SD 0.2":
-            raise ValueError(f"Unexpected slope prior in {path}")
     if estimated:
         if np.any(a[:,37] <= 0) or np.ptp(a[:,37]) == 0:
             raise ValueError(f"Invalid estimated slope variance in {path}")
@@ -133,19 +135,19 @@ def read_chain(path):
     if not estimated:
         header.pop(37)
         a = np.delete(a, 37, axis=1)
-    return header + ["marker_variance","residual_variance"], np.column_stack([a, v, r])
+    return header + ["marker_variance","residual_variance"], np.column_stack([a, v, r]), slope_prior
 
 
 def main(paths):
     if len(paths) != 4 or len(set(paths)) != 4:
         raise ValueError("Supply four different output directories from fit.jl")
     chains = []
-    names = None
+    slope_prior = None
     for path in paths:
-        current, values = read_chain(path)
-        if names is not None and current != names:
-            raise ValueError("Do not combine estimated and fixed variance fits")
-        names = current
+        names, values, current = read_chain(path)
+        if slope_prior is not None and current != slope_prior:
+            raise ValueError("Do not combine fits with different slope variance priors")
+        slope_prior = current
         if any(np.array_equal(values, previous) for previous in chains):
             raise ValueError("Repeated chain, check seeds")
         chains.append(values)

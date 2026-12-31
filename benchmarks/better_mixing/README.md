@@ -25,11 +25,15 @@ separate four-SNP target with known residual variance.
 
 To exercise the automatic prior, append `--automatic` to each `fit.jl` call
 and choose a fresh output directory for each chain. This omits the
-annotation sampler argument. The diagnostic script checks the reported
-standard Normal intercept and adds the estimated common slope variance
-as a 42nd quantity. Keep these runs separate from the fixed-SD benchmark.
-Both the intercept prior and the slope variance specification change.
-The mean MCSE is descriptive for the heavy-tailed variance prior.
+annotation sampler argument. JWAS uses a standard Normal intercept and
+an inverse-gamma prior with shape 3 and scale 0.08 on the shared slope
+variance. The diagnostic script checks the reported prior and includes
+the estimated variance as a 42nd quantity. It also accepts historical
+automatic runs with shape 1 and scale 1, for which the MCSE of the mean
+is descriptive. All four chains must use the same prior. The fixed-SD
+benchmark changes both the intercept prior and the variance specification.
+See the [comparison of automatic priors](../reports/2026-12-31-annotation-variance-prior.md)
+for the four-chain results and compatibility checks.
 
 ## Legacy compatibility
 

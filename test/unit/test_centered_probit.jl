@@ -28,6 +28,20 @@ using JWAS, Test, Distributions, Statistics, LinearAlgebra, Random
         Random.seed!(723)
         JWAS.sample_bayesc_binary_annotation_effect_variance!(ann)
         @test ann.variance == expected
+        # The default follows the sampling path, while explicit pairs apply
+        # to both. The large intercept never contributes to Q or K.
+        for (override, improved, a, b) in ((nothing, true, 3.0, 0.08),
+                                           ((shape=1, scale=1), true, 1.0, 1.0),
+                                           ((shape=2.25, scale=0.5), true, 2.25, 0.5),
+                                           ((shape=2.25, scale=0.5), false, 2.25, 0.5))
+            testann = JWAS.MarkerAnnotations(X; probit=BayesCProbit(slope_variance_prior=override))
+            testann.coefficients .= ann.coefficients
+            Random.seed!(723)
+            expected = (5 + 2b) / rand(Chisq(2 + 2a))
+            Random.seed!(723)
+            JWAS.sample_bayesc_binary_annotation_effect_variance!(testann; better_mixing=improved)
+            @test testann.variance == expected
+        end
         for v in (0., -1., Inf, NaN)
             ann.variance = v
             @test_throws ArgumentError JWAS.centered_probit!(st, mi, ann)

@@ -173,7 +173,14 @@ function mixing_report!(out, s, ann)
     t = s.tuning
     t.frozen || error("better_mixing adaptation did not complete.")
     cfg = ann.probit
-    prior = isnothing(cfg.slope_sd) ? "InverseGamma(1, 1)" : "Fixed SD $(cfg.slope_sd)"
+    prior = if isnothing(cfg.slope_sd)
+        ig = _slope_variance_prior(cfg; better_mixing=true)
+        # Keep the existing integer formatting for the IG(1, 1) override.
+        label(x) = replace(string(x), r"\.0$" => "")
+        "InverseGamma($(label(ig.shape)), $(label(ig.scale)))"
+    else
+        "Fixed SD $(cfg.slope_sd)"
+    end
     out["Better mixing prior"] = DataFrame(intercept_mean=[cfg.intercept_mean],
         intercept_sd=[cfg.intercept_sd], slope_variance_prior=[prior])
     out["Better mixing"] = DataFrame(

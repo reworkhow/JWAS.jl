@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- For single-trait annotated BayesC, `better_mixing=true` now defaults to
+  inverse-gamma(3, 0.08) on the shared annotation slope variance. To retain
+  the v3.7.0 prior, pass
+  `annotation_sampler=BayesCProbit(slope_variance_prior=(shape=1, scale=1))`
+  to `get_genotypes`. Both parameters are configurable. The default
+  `better_mixing=false` and fixed `slope_sd` fits keep their existing behavior.
+  See [Annotated BayesC](docs/src/manual/annotated_bayesc.md).
+
 ## v3.7.0 — 2026-12-30
 
 - Add experimental `better_mixing=true` for single-trait annotated packed

@@ -10,22 +10,34 @@ const R = 0.85
 const D = hcat(ones(4),[1.,0.,1.,0.])
 const SUPPORTS = [findall(j -> isodd(mask >> (j-1)),1:4) for mask in 0:15]
 
-function reference(n, cfg)
-    estimated = isnothing(cfg.slope_sd)
+function reference(n, cfg, ig)
+    estimated = !isnothing(ig)
     # Gauss-Hermite for the Gaussian priors. The first row of the eigenvectors
     # supplies square roots of the normalized quadrature weights.
     h = eigen(SymTridiagonal(zeros(n),sqrt.(1.:n-1)))
-    # With v ~ IG(1,1), b | v ~ N(0,v), the marginal b is Student t(2).
-    # Hence t = b/sqrt(2+b²) is uniform on [-1,1] (Gauss-Legendre).
-    # Integrate v analytically using E[1/v | b] = 3/(2+b²). Use bounded
-    # slope summaries because the marginal slope has no second moment.
-    k = 1.:n-1
-    slope = estimated ? eigen(SymTridiagonal(zeros(n),k ./ sqrt.(4 .* k.^2 .- 1))) : h
+    # For v ~ IG(α,β), b | v ~ N(0,v), the density of t = b/√(2β+b²)
+    # is proportional to (1-t²)^(α-1). Use symmetric Gauss-Jacobi, which
+    # reduces to Gauss-Legendre for the original IG(1,1) prior.
+    slope = if estimated
+        k = 1.:n-1
+        p = ig.shape - 1
+        offdiag = sqrt.(k .* (k .+ 2p) ./ (4 .* (k .+ p).^2 .- 1))
+        eigen(SymTridiagonal(zeros(n),offdiag))
+    else
+        h
+    end
     prior = zeros(16,estimated ? 5 : 3)
     for i in 1:n, j in 1:n
         a, t = cfg.intercept_mean + cfg.intercept_sd*h.values[i], slope.values[j]
-        b = estimated ? sqrt(2)*t/sqrt(1-t^2) : cfg.slope_sd*t
-        stats = estimated ? [1,a,t,3/(2+b^2),3*t^2/(2+b^2)] : [1,a,b]
+        b = estimated ? sqrt(2 * ig.scale)*t/sqrt(1-t^2) : cfg.slope_sd*t
+        stats = if estimated
+            # E[1/v | b] divided by E[1/v] keeps absolute error tolerances
+            # comparable for IG(1,1) and IG(3,0.08).
+            precision = (1 + 0.5 / ig.shape) * (1 - t^2)
+            [1,a,t,precision,t^2*precision]
+        else
+            [1,a,b]
+        end
         q = clamp.(ccdf.(Normal(),D*[a,b]),eps(),1-eps())
         for (k,S) in enumerate(SUPPORTS)
             prob = prod(l in S ? 1-q[l] : q[l] for l in 1:4)
@@ -46,7 +58,7 @@ function reference(n, cfg)
     return [vec(sum(joint[:,2:end],dims=1));joint[:,1]]
 end
 
-function check_chain(w,seed,target,cfg)
+function check_chain(w,seed,target,cfg,ig)
     Random.seed!(seed)
     estimated = isnothing(cfg.slope_sd)
     ann = JWAS.MarkerAnnotations(D;probit=cfg)
@@ -74,8 +86,9 @@ function check_chain(w,seed,target,cfg)
             k = cld(i,500)
             if estimated
                 intercept, slope = ann.coefficients
-                t = slope/sqrt(2+slope^2)
-                batches[1:6,k] .+= [intercept,t,inv(ann.variance),t^2/ann.variance,log(G.val),sum(d)]
+                t = slope/sqrt(2 * ig.scale + slope^2)
+                precision = ig.scale / (ig.shape * ann.variance)
+                batches[1:6,k] .+= [intercept,t,precision,t^2*precision,log(G.val),sum(d)]
             else
                 batches[1:4,k] .+= [ann.coefficients;log(G.val);sum(d)]
             end
@@ -103,12 +116,17 @@ function check_chain(w,seed,target,cfg)
     @test moment < 0.035
 end
 
-const PRIORS = (BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7, slope_sd=0.5),
-                BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7),
-                BayesCProbit())
-@testset "Adaptive BayesC vs. 16 enumerated supports and moments, $cfg" for cfg in PRIORS
-    target = reference(128, cfg)
-    @test maximum(abs,target.-reference(64, cfg)) < 1e-5
+# Specify the quadrature target independently of the sampler's prior resolution.
+const LEGACY = (shape=1.0, scale=1.0)
+const PRIORS = (
+    (BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7, slope_sd=0.5), nothing),
+    (BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7, slope_variance_prior=LEGACY), LEGACY),
+    (BayesCProbit(slope_variance_prior=LEGACY), LEGACY),
+    (BayesCProbit(), (shape=3.0, scale=0.08)),
+)
+@testset "Adaptive BayesC vs. 16 enumerated supports and moments, $cfg" for (cfg,ig) in PRIORS
+    target = reference(128, cfg, ig)
+    @test maximum(abs,target.-reference(64, cfg, ig)) < 1e-5
     mktempdir() do dir
         packed = zeros(UInt8,2,4)
         for j in 1:4, i in 1:7
@@ -123,7 +141,7 @@ const PRIORS = (BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7, slope_sd=0.5
             for seed in (14,27,40,53)
                 w = JWAS.PackedLocalBayesC(backend,LocalBayesC(width=2,rounds=8),1,nothing)
                 try
-                    check_chain(w,seed,target,cfg)
+                    check_chain(w,seed,target,cfg,ig)
                 finally
                     JWAS.release_cpu_buffers!(w)
                 end
