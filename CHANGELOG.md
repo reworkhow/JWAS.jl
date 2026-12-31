@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Base the default fast-block output interval on complete outer passes
+  remaining after burn-in. This can retain more posterior draws and write
+  larger trace files. Set `marker_trace_frequency` to save marker effects
+  less often. Explicit intervals and ordinary sampling are unchanged.
+
 - Make the local exchange window and round count configurable independently
   of the Gibbs block size. With `better_mixing=true`, the defaults are
   `better_mixing_window=384` and `better_mixing_rounds=8`. Omitting

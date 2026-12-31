@@ -16,7 +16,7 @@ function run_metal_block_test(input, phenotypes, output_folder;
                             estimate_variance=false)
         return runMCMC(
             model, copy(phenotypes); chain_length, seed, fast_blocks, packed_gram_cache,
-            packed_compute, output_folder, output_samples_frequency=1, outputEBV=false,
+            packed_compute, output_folder, outputEBV=false,
             output_heritability=false, output_marker_effect_samples=false,
             printout_model_info=false, kwargs...)
     finally
@@ -150,6 +150,14 @@ if get(ENV, "RUN_METAL_TESTS", "false") == "true"
                 genotype_file; output_prefix=joinpath(tmpdir, "packed"),
                 quality_control=false, center=true)
             cache = joinpath(tmpdir, "genotypes.gram")
+
+            @testset "Default interval counts complete Metal passes" begin
+                out = run_metal_block_test(prefix, phenotypes, joinpath(tmpdir, "interval");
+                                           chain_length=2010, burnin=658)
+                meta = only(eachrow(out["MCMC metadata"]))
+                @test (meta.effective_passes, meta.output_samples_frequency, meta.retained_draws) == (670, 1, 12)
+                @test countlines(joinpath(tmpdir, "interval", "MCMC_samples_residual_variance.txt")) == 13
+            end
 
             @testset "Default and numeric widths share a reusable cache" begin
                 # sqrt(13) gives widths 3, 3, 2. Numeric/default chain length counts Gibbs visits.

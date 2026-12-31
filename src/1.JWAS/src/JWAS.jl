@@ -105,7 +105,7 @@ end
             chain_length::Integer             = 100,
             starting_value                    = false,
             burnin::Integer                   = 0,
-            output_samples_frequency::Integer = chain_length>1000 ? div(chain_length,1000) : 1,
+            output_samples_frequency::Union{Nothing,Integer} = nothing,
             update_priors_frequency::Integer  = 0,
             #Methods
             single_step_analysis            = false, #parameters for single-step analysis
@@ -142,7 +142,7 @@ end
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
             output_folder                     = "results",
             output_marker_effect_samples::Union{Bool,Nothing} = nothing,
-            marker_trace_frequency::Integer    = output_samples_frequency,
+            marker_trace_frequency::Union{Nothing,Integer} = nothing,
             marker_trace_format::Symbol        = :text,
             disk_guard_ratio::Real             = 0.80,
             output_samples_for_all_parameters = false,
@@ -156,6 +156,8 @@ end
 * Markov chain Monte Carlo
     * The first `burnin` iterations are discarded at the beginning of a MCMC chain of length `chain_length`.
     * Posterior summaries and parameter samples use every `output_samples_frequency` post-burn-in pass.
+      The default for fast blocks is `max(1, div(passes - burnin, 1000))` using complete outer passes.
+      Ordinary and random-regression fits use `max(1, div(chain_length, 1000))`.
       At least one draw must remain. The result `output["MCMC metadata"]` and `MCMC_metadata.txt`
       give the effective pass count, retained draws, marker trace count and estimated trace bytes.
     * `marker_trace_format=:text` writes comma-delimited samples. Use `:binary` for a lossless
@@ -249,7 +251,7 @@ function runMCMC(mme::MME,df;
                 chain_length::Integer             = 100,
                 starting_value                    = false,
                 burnin::Integer                   = 0,
-                output_samples_frequency::Integer = chain_length>1000 ? div(chain_length,1000) : 1,
+                output_samples_frequency::Union{Nothing,Integer} = nothing,
                 update_priors_frequency::Integer  = 0,
                 #Methods
                 single_step_analysis            = false, #parameters for single-step analysis
@@ -285,7 +287,7 @@ function runMCMC(mme::MME,df;
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
                 output_folder                     = "results",
                 output_marker_effect_samples::Union{Bool,Nothing} = nothing,
-                marker_trace_frequency::Integer    = output_samples_frequency,
+                marker_trace_frequency::Union{Nothing,Integer} = nothing,
                 marker_trace_format::Symbol        = :text,
                 disk_guard_ratio::Real             = 0.80,
                 output_samples_for_all_parameters = false,
@@ -453,7 +455,10 @@ function runMCMC(mme::MME,df;
     df_whole,train_index = make_dataframes(df,mme; is_sem=causal_structure !== false)
     schedule = resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequency,
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
+    output_samples_frequency = schedule.output_samples_frequency
+    marker_trace_frequency = something(marker_trace_frequency, output_samples_frequency)
     mme.MCMCinfo.chain_length = schedule.passes
+    mme.MCMCinfo.output_samples_frequency = output_samples_frequency
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
     mme.MCMCinfo.block_summary = schedule.block_summary
     trace = with_mixing_annotations(mme, automatic_probit) do

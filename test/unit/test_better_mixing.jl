@@ -86,13 +86,14 @@ using Test, JWAS, Random, DataFrames, CSV
             folder = joinpath(root,label)
             # nothing here means omit the keyword entirely from the public call.
             blocks = isnothing(fast_blocks) ? (;) : (;fast_blocks)
+            interval = isnothing(frequency) ? (;) : (;output_samples_frequency=frequency)
             inner = (isnothing(fast_blocks) || fast_blocks === true) ? isqrt(n) : fast_blocks
             window = get(kwargs,:better_mixing_window,384)
             rounds = get(kwargs,:better_mixing_rounds,8)
             withmodel(cfg; inputs...) do model
                 original = only(model.M).annotations
                 out = runMCMC(model,copy(data); chain_length=inner*passes,burnin,seed,blocks...,
-                    output_folder=folder, output_samples_frequency=frequency,
+                    output_folder=folder, interval...,
                     output_marker_effect_samples=false,outputEBV=false,output_heritability=false,
                     printout_model_info=false,packed_gram_cache=nothing,kwargs...)
                 next = rand(UInt64,4)
@@ -118,7 +119,8 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
                     meta = only(eachrow(out["MCMC metadata"]))
-                    @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,frequency))
+                    @test meta.output_samples_frequency == something(frequency, 1)
+                    @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,meta.output_samples_frequency))
                     summary = only(eachrow(out["Better mixing"]))
                     @test summary.adaptation_passes == 500
                     @test summary.inner_block_width == inner
@@ -180,7 +182,7 @@ using Test, JWAS, Random, DataFrames, CSV
             @test defaults == fit("explicit_defaults",prior,512;better_mixing=true,
                                     better_mixing_window=384,better_mixing_rounds=8)
             automatic = fit("automatic",prior,512;better_mixing=true,fast_blocks=true)
-            @test automatic == fit("omitted",prior,512;better_mixing=true,fast_blocks=nothing)
+            @test automatic == fit("omitted",prior,512;better_mixing=true,fast_blocks=nothing,frequency=nothing)
             @test automatic == fit("sqrt",prior,512;better_mixing=true,fast_blocks=isqrt(n))
             fit("crossing",nothing,512;better_mixing=true,fast_blocks=210)
             fit("narrow_window",prior,512;better_mixing=true,fast_blocks=16,

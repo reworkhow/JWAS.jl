@@ -17,7 +17,8 @@ function errors_args(mme)
       error("Please build your model again using the function build_model().")
     end
 
-    if mme.MCMCinfo.output_samples_frequency <= 0
+    frequency = mme.MCMCinfo.output_samples_frequency
+    if !isnothing(frequency) && frequency <= 0
         error("output_samples_frequency should be an integer > 0.")
     end
 

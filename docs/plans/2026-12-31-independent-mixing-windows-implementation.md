@@ -36,6 +36,10 @@ The additional scan and cache can increase runtime and memory use.
   prior resolution and report fields using predefined values.
 - The manual built successfully with doctests disabled. Documenter used its
   fallback branch name and skipped deployment.
-- The full suite, dense-reference sampler comparisons and extended posterior
-  tests include model fits. They were deliberately deferred on this revision.
-  No timing or convergence conclusions are inferred from the planning tests.
+- Before merging, the full suite with integration tests passed 19,687
+  checks, including the packed local sweeps against a dense reference and
+  the better-mixing fits. The run with optional Metal tests passed 21,326
+  checks. All five extended cases and 164 exact-posterior checks passed.
+
+See the [follow-up verification](2026-12-31-fast-block-output-frequency-implementation.md)
+for the sampler and output checks run before merging.

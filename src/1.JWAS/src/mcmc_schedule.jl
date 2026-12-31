@@ -3,7 +3,6 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
                                fast_blocks, RRM; training_rows=nothing)
     chain_length > 0 || throw(ArgumentError("chain_length must be positive."))
     burnin >= 0 || throw(ArgumentError("burnin must be nonnegative."))
-    output_samples_frequency > 0 || error("output_samples_frequency should be an integer > 0.")
 
     requested_blocks = fast_blocks
     passes = chain_length
@@ -44,6 +43,12 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
     unit = blocked ? "outer passes" : "iterations"
     burnin < passes ||
         throw(ArgumentError("The MCMC schedule resolved to $passes $unit with burnin=$burnin. Increase chain_length or reduce burnin to save a draw."))
+    # Fast blocks can save a draw only after a complete outer pass.
+    if isnothing(output_samples_frequency)
+        basis = blocked ? passes - burnin : chain_length
+        output_samples_frequency = max(1, div(basis, 1000))
+    end
+    output_samples_frequency > 0 || error("output_samples_frequency should be an integer > 0.")
     retained_draws = div(passes - burnin, output_samples_frequency)
     retained_draws > 0 ||
         throw(ArgumentError("The MCMC schedule must retain at least one saved draw. Set output_samples_frequency to at most $(passes - burnin) for this chain length and burnin."))
@@ -55,7 +60,7 @@ function resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequen
         (; kind, width=block_size, blocks=length(fast_blocks), chain_length,
            passes, burnin, output_samples_frequency, retained_draws)
     end
-    return (; passes, retained_draws, fast_blocks, block_summary)
+    return (; passes, retained_draws, output_samples_frequency, fast_blocks, block_summary)
 end
 
 function print_block_schedule(io::IO, report, independent)
