@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## v3.7.0 — 2026-12-30
+
 - Add experimental `better_mixing=true` for single-trait annotated packed
   CPU BayesC with ordered 16-marker blocks. Omitting `annotation_sampler`
   in this mode selects `BayesCProbit()` with a standard Normal intercept
