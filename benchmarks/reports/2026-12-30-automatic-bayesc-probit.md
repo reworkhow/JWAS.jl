@@ -37,6 +37,8 @@ effect of estimating one variance or establish a general run length.
 
 ### Reproduction
 
+Use the v3.7.0 checkout for this historical comparison. Later versions
+change the automatic prior for the common annotation slope variance.
 Run from the package root with Julia 1.13.5, one thread per process,
 one BLAS thread, NumPy and SciPy. These runs used Apple silicon and
 500 discarded outer passes per chain. Choose a fresh output directory.

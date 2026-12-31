@@ -12,6 +12,18 @@ using Test, JWAS, Random, Statistics, Distributions, CSV, DataFrames
         c = BayesCProbit()
         @test c.sampler === :auto && c.sweeps == 1 && c.compact
         @test c.intercept_mean == 0 && c.intercept_sd == 1 && isnothing(c.slope_sd)
+        @test isnothing(c.slope_variance_prior)
+        prior = (shape=3, scale=0.08)
+        @test BayesCProbit(slope_variance_prior=(scale=0.08, shape=3)).slope_variance_prior ===
+              (shape=3.0, scale=0.08)
+        @test_throws ArgumentError BayesCProbit(slope_sd=0.2, slope_variance_prior=prior)
+        for bad in ((3, 0.08), (shape=3,), (scale=0.08,), (shape=3, rate=1), (shape=3, scale=1, other=2))
+            @test_throws ArgumentError BayesCProbit(slope_variance_prior=bad)
+        end
+        for bad in (0, -1, NaN, Inf, floatmax(Float64), "1", true, nothing)
+            @test_throws ArgumentError BayesCProbit(slope_variance_prior=(shape=bad, scale=1))
+            @test_throws ArgumentError BayesCProbit(slope_variance_prior=(shape=1, scale=bad))
+        end
         @test_throws ArgumentError BayesCProbit(sampler=:invalid)
         @test_throws ArgumentError BayesCProbit(sweeps=0)
         @test_throws ArgumentError BayesCProbit(intercept_mean=Inf)
@@ -80,7 +92,10 @@ using Test, JWAS, Random, Statistics, Distributions, CSV, DataFrames
         grid = -6.0:0.05:6.0
         # Integrating out the default slope variance 2 / chi²(2) gives
         # a Student t(2) marginal prior on the single slope.
-        for (slope_sd, prior_b) in ((0.7, Normal(0, 0.7)), (nothing, TDist(2)))
+        # IG(a,b) gives a marginal t(2a) with scale sqrt(b/a).
+        for (slope_sd, slope_variance_prior, prior_b) in (
+                (0.7, nothing, Normal(0, 0.7)), (nothing, nothing, TDist(2)),
+                (nothing, (shape=2.5, scale=0.4), LocationScale(0.0, 0.4, TDist(5))))
             weights = [pdf(prior_a, a) * pdf(prior_b, b) *
                        pdf(Binomial(8, cdf(Normal(), a)), 1) *
                        pdf(Binomial(9, cdf(Normal(), a + b)), 5)
@@ -91,7 +106,8 @@ using Test, JWAS, Random, Statistics, Distributions, CSV, DataFrames
             variances = [sum(weights .* da.^2), sum(weights .* (db.^2)')]
             covariance = sum(weights .* (da * db'))
             for sampler in (:liability, :slice, :mean)
-                config = BayesCProbit(; sampler, intercept_mean=-1.5, intercept_sd=0.55, slope_sd)
+                config = BayesCProbit(; sampler, intercept_mean=-1.5, intercept_sd=0.55,
+                                     slope_sd, slope_variance_prior)
                 draws = vcat(conditional_chain(design, delta, config, 219, 1.5),
                              conditional_chain(design, delta, config, 327, -2.5))
                 @test all(abs.(vec(mean(draws; dims=1)) .- centers) .< 0.1 .* sqrt.(variances))

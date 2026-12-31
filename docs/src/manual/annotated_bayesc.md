@@ -137,7 +137,8 @@ on dense models. `Pi` sets the initial exclusion probability and can affect
 JWAS's calibration of the prior for marker variance. It does **not** set
 the probit intercept prior. With `slope_sd=nothing` each pass samples the
 shared slope variance. Supplying a positive `slope_sd` fixes it and changes
-the model. Compare samplers with identical priors and marker settings.
+the model. See [Choosing the annotation variance prior](@ref) for defaults
+and overrides.
 
 !!! warning "Legacy intercept prior"
     With `better_mixing=false`, omitting `annotation_sampler` retains the
@@ -193,6 +194,40 @@ Even a well-mixed chain can have little information about a rare feature.
 ```@docs
 BayesCProbit
 ```
+
+## Choosing the annotation variance prior
+
+Conditional on the shared variance `v`, the annotation slopes have independent
+Normal priors with mean zero and variance `v`. JWAS chooses the default for
+`v` when you run the model. This also applies when you supply `BayesCProbit()`
+or change only its intercept prior.
+
+| Setting in `runMCMC` | Default prior for `v` | Prior mean |
+| --- | --- | --- |
+| `better_mixing=false` or omitted | Inverse-gamma(1, 1) | Infinite |
+| `better_mixing=true` | Inverse-gamma(3, 0.08) | 0.04 |
+
+The second row changes the v3.7.0 default for the experimental sampler.
+To reproduce its previous prior or compare the two samplers under the
+same priors, pass an explicit shape and scale to `get_genotypes` in both
+fits. For example, to use the previous prior with either setting, write
+
+```julia
+prior = BayesCProbit(slope_variance_prior=(shape=1, scale=1))
+genotypes = get_genotypes("panel"; method="BayesC", storage=:packed,
+    annotations=A, Pi=0.99, estimatePi=true, annotation_sampler=prior)
+```
+
+For shape `a` and scale `b`, the density is proportional to
+`v^(-a-1) exp(-b/v)`. When `a > 1`, the mean is `b/(a-1)`. Both parameters
+must be finite and positive. They apply to the variance of each raw
+annotation slope, with no scaling by the annotation panel. Choose them
+before fitting and check sensitivity across traits and annotation sets.
+The probit error variance remains one. The intercept, marker effects and
+phenotype residuals have separate priors.
+
+To fix `v` at 0.04, use `BayesCProbit(slope_sd=0.2)` instead. JWAS rejects
+a fixed SD combined with an inverse-gamma prior.
 
 ## Joint updates of local marker sets
 
@@ -296,7 +331,7 @@ Beta(1, 1) prior for inclusion in ordinary single-trait BayesC with estimated
 annotation row. The average inclusion probability need not be uniform.
 
 The annotation slopes have a Gaussian RR-BLUP prior with a shared variance
-drawn under an inverse-gamma(1, 1) prior. The probit error variance stays at
+drawn under an inverse-gamma(3, 0.08) prior. The probit error variance stays at
 one. By symmetry, the prior expected inclusion probability for each marker
 is 50%. The example's `Pi=0.99` starts the chain at 1% inclusion. It sets
 neither the intercept prior nor the posterior fraction of selected markers.
@@ -313,10 +348,11 @@ prior = BayesCProbit(intercept_mean=-2.326, intercept_sd=0.5)
 Adding `slope_sd=0.2` to that configuration fixes the variance at 0.04.
 Choose priors before examining validation outcomes.
 
-**To compare samplers**, explicitly pass the same `annotation_sampler=BayesCProbit()`
-or the same custom configuration in both fits. With `better_mixing=false`,
-this selects the grouped slice update. Without an explicit configuration,
-switching the flag also changes the intercept prior.
+**To compare samplers**, specify the same `slope_variance_prior` or fixed
+`slope_sd` in both fits as described in [Choosing the annotation variance prior](@ref).
+With `better_mixing=false`, the configured `:auto` sampler uses grouped slice
+updates. Omitting `annotation_sampler` altogether changes both the intercept
+and variance priors when you switch the flag.
 
 ### Supported fits
 
@@ -347,10 +383,10 @@ switching the flag also changes the intercept prior.
    by Hamiltonian Monte Carlo, with a full curvature matrix. Transform the
    joint prior and report coefficients on the original scale.
 4. With `slope_sd=nothing`, draw the shared slope variance given the new
-   slopes. For K slopes this is (2 + sum of squared slopes) divided by an
-   independent chi-squared draw with K + 2 degrees of freedom. The intercept
-   is excluded. This uses the existing inverse-gamma prior with shape 1
-   and scale 1. The probit liability error variance remains one. The
+   slopes. For K slopes with squared norm Q and prior shape a and scale b,
+   divide Q + 2b by an independent chi-squared draw with K + 2a degrees of
+   freedom. Exclude the intercept from Q and K. The probit liability error
+   variance remains one. The
    marker variance and phenotype residual variance have separate updates.
 
 Adaptation uses passes 101–500. Offsets, proposal sizes and slope selection
@@ -389,7 +425,7 @@ synthetic benchmark missed some diagnostic thresholds at this length.
   each at least 400 and mean MCSE at most 10% of posterior SD for every
   varying quantity. Include the common slope variance only when estimated.
 - When estimating the common slope variance, include medians and quantiles.
-  The inverse-gamma(1, 1) prior has an infinite mean. With binary annotations
+  The previous inverse-gamma(1, 1) prior has an infinite mean. With binary annotations
   and uncertain marker selection, even a proper posterior can retain that
   tail. For example, when all slopes are negative, increasing their scale
   cannot lower the empty marker model probability. Its likelihood is

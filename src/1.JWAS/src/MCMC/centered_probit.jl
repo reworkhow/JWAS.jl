@@ -165,6 +165,6 @@ function centered_probit!(st::CenteredProbit, mi, ann)
     _scatter_probit!(g, ann.mu, mi.π)
     # Gibbs update on the raw slopes only. The next staged move holds this
     # variance fixed, and uses it in the conditional slope prior.
-    estimate && sample_bayesc_binary_annotation_effect_variance!(ann)
+    estimate && sample_bayesc_binary_annotation_effect_variance!(ann; better_mixing=true)
     return nothing
 end

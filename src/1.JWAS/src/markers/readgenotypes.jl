@@ -235,8 +235,10 @@ O3,0,0,2,1,1
   nonzeros as sparse values, and the rest as dense Float64 columns. Use `:dense` for an explicit
   Float64 design including the intercept. This setting is independent of genotype `storage`.
 * `annotation_sampler=BayesCProbit()` gives the binary probit intercept a standard
-  Normal prior and estimates the common slope variance. With `better_mixing=true`
-  this configuration is automatic. Otherwise omitting it keeps the legacy model.
+  Normal prior and estimates the common slope variance. The default variance
+  prior is inverse-gamma(1, 1) for ordinary fits. With `better_mixing=true`
+  this configuration is automatic and uses inverse-gamma(3, 0.08).
+  Otherwise omitting the configuration keeps the legacy model.
   See [`BayesCProbit`](@ref) for explicit overrides.
 * `shuffle_annotations=true` permutes the slopes for coordinate updates after
   sampling the intercept. Joint slope updates ignore this option. Output stays

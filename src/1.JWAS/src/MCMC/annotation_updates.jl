@@ -130,17 +130,15 @@ function gibbs_update_binary_probit_annotation_coefficients!(coeffs::AbstractVec
 end
 
 """
-    sample_annotation_effect_variance(coeffs)
+    sample_annotation_effect_variance(coeffs, prior)
 
-Update the slope variance for one annotation step using the same scaled
-inverse-chi-square form as Jian's `sbayesrc.R`:
-
-`σ^2_α = (Σ_{k>1} α_k^2 + 2) / χ^2_{p+1}`
-
-where `p` is the total number of annotation coefficients including the intercept.
+Draw the shared variance from its inverse-gamma conditional given the K
+raw slopes. Exclude the intercept from both the sum of squares and K.
+The one-argument form retains the original IG(1, 1) update.
 """
-function sample_annotation_effect_variance(coeffs::AbstractVector)
-    return (sum(abs2, view(coeffs, 2:length(coeffs))) + 2.0) / rand(Chisq(length(coeffs) + 1.0))
+function sample_annotation_effect_variance(coeffs::AbstractVector, prior=_ANNOTATION_IG)
+    slopes = view(coeffs, 2:length(coeffs))
+    return (sum(abs2, slopes) + 2 * prior.scale) / rand(Chisq(length(slopes) + 2 * prior.shape))
 end
 
 function sample_annotation_effect_variance!(variance::AbstractVector, step::Integer, coeffs::AbstractVector)
@@ -148,9 +146,10 @@ function sample_annotation_effect_variance!(variance::AbstractVector, step::Inte
     return nothing
 end
 
-function sample_bayesc_binary_annotation_effect_variance!(ann)
+function sample_bayesc_binary_annotation_effect_variance!(ann; better_mixing::Bool=false)
     length(ann.coefficients) > 1 || return nothing
-    ann.variance = sample_annotation_effect_variance(ann.coefficients)
+    prior = _slope_variance_prior(_probit_config(ann); better_mixing)
+    ann.variance = sample_annotation_effect_variance(ann.coefficients, prior)
     return nothing
 end
 

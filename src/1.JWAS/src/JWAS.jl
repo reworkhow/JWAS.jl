@@ -220,7 +220,8 @@ end
     moves. It requires single-trait packed CPU BayesC with binary annotations,
     `fast_blocks=16` and at least 500 burn-in passes. If no annotation sampler
     was specified, `true` uses `BayesCProbit()` with a standard Normal intercept
-    and estimated common slope variance. An explicit prior takes precedence.
+    and an inverse-gamma(3, 0.08) prior for the shared slope variance.
+    An explicit slope variance prior or fixed slope SD takes precedence.
     See [Annotated BayesC](@ref) for restrictions and diagnostics.
   * `local_bayesc=LocalBayesC()` adds local marker-set updates to the ordered
     single-trait packed CPU BayesC sweep. The default `nothing` leaves it unchanged.

@@ -42,7 +42,7 @@ function fit(dir, folder, seed, draws, automatic)
         if automatic
             settings = only(eachrow(out["Better mixing prior"]))
             @assert settings.intercept_mean == 0 && settings.intercept_sd == 1
-            @assert settings.slope_variance_prior == "InverseGamma(1, 1)"
+            @assert settings.slope_variance_prior == "InverseGamma(3, 0.08)"
         end
         println(out["Better mixing"])
         println((;seed,draws,seconds=result.time,peak_process_bytes=Sys.maxrss()))
