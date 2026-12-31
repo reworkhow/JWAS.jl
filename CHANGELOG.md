@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Base the default fast-block output interval on complete outer passes
+  remaining after burn-in. This can retain more posterior draws and write
+  larger trace files. Set `marker_trace_frequency` to save marker effects
+  less often. Explicit intervals and ordinary sampling are unchanged.
+
+- Make the local exchange window and round count configurable independently
+  of the Gibbs block size. With `better_mixing=true`, the defaults are
+  `better_mixing_window=384` and `better_mixing_rounds=8`. Omitting
+  `fast_blocks` with mixing enabled selects the automatic block size.
+  Set `fast_blocks=16` to retain the previous mixing schedule.
+
 - For single-trait annotated BayesC, `better_mixing=true` now defaults to
   inverse-gamma(3, 0.08) on the shared annotation slope variance. To retain
   the v3.7.0 prior, pass

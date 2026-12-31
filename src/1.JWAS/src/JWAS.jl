@@ -105,7 +105,7 @@ end
             chain_length::Integer             = 100,
             starting_value                    = false,
             burnin::Integer                   = 0,
-            output_samples_frequency::Integer = chain_length>1000 ? div(chain_length,1000) : 1,
+            output_samples_frequency::Union{Nothing,Integer} = nothing,
             update_priors_frequency::Integer  = 0,
             #Methods
             single_step_analysis            = false, #parameters for single-step analysis
@@ -127,20 +127,22 @@ end
             printout_frequency              = chain_length+1,
             big_memory                      = false,
             double_precision                = infer_run_double_precision(model),
-            fast_blocks                     = false,
+            better_mixing::Bool             = false,
+            better_mixing_window            = nothing,
+            better_mixing_rounds            = nothing,
+            fast_blocks                     = better_mixing,
             independent_blocks              = false,
             shared_genotypes                = :auto,
             compute::Symbol                 = :cpu,
             packed_block_size::Int           = 256,
             packed_gram_cache                = :auto,
             local_bayesc                    = nothing,
-            better_mixing::Bool             = false,
             memory_guard                    = :error,
             memory_guard_ratio              = 0.80,
             ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
             output_folder                     = "results",
             output_marker_effect_samples::Union{Bool,Nothing} = nothing,
-            marker_trace_frequency::Integer    = output_samples_frequency,
+            marker_trace_frequency::Union{Nothing,Integer} = nothing,
             marker_trace_format::Symbol        = :text,
             disk_guard_ratio::Real             = 0.80,
             output_samples_for_all_parameters = false,
@@ -154,6 +156,8 @@ end
 * Markov chain Monte Carlo
     * The first `burnin` iterations are discarded at the beginning of a MCMC chain of length `chain_length`.
     * Posterior summaries and parameter samples use every `output_samples_frequency` post-burn-in pass.
+      The default for fast blocks is `max(1, div(passes - burnin, 1000))` using complete outer passes.
+      Ordinary and random-regression fits use `max(1, div(chain_length, 1000))`.
       At least one draw must remain. The result `output["MCMC metadata"]` and `MCMC_metadata.txt`
       give the effective pass count, retained draws, marker trace count and estimated trace bytes.
     * `marker_trace_format=:text` writes comma-delimited samples. Use `:binary` for a lossless
@@ -218,11 +222,16 @@ end
   * `better_mixing=false` keeps the specified sampler and priors. The experimental
     `true` option combines centered HMC, local marker exchanges and staged joint
     moves. It requires single-trait packed CPU BayesC with binary annotations,
-    `fast_blocks=16` and at least 500 burn-in passes. If no annotation sampler
-    was specified, `true` uses `BayesCProbit()` with a standard Normal intercept
+    ordered fast blocks and at least 500 burn-in passes. Omitting `fast_blocks`
+    with mixing enabled selects `true` (automatic width). Supply a positive
+    integer to fix the width. Without an explicit annotation sampler,
+    `true` uses `BayesCProbit()` with a standard Normal intercept
     and an inverse-gamma(3, 0.08) prior for the shared slope variance.
     An explicit slope variance prior or fixed slope SD takes precedence.
     See [Annotated BayesC](@ref) for restrictions and diagnostics.
+  * `better_mixing_window` sets the local exchange window in SNPs (default 384).
+    It can cross fast-block boundaries. `better_mixing_rounds` sets the number
+    of exchange attempts per window (default 8). Both require `better_mixing=true`.
   * `local_bayesc=LocalBayesC()` adds local marker-set updates to the ordered
     single-trait packed CPU BayesC sweep. The default `nothing` leaves it unchanged.
     An explicit Gram cache path uses a second file with suffix `.shifted` when
@@ -242,7 +251,7 @@ function runMCMC(mme::MME,df;
                 chain_length::Integer             = 100,
                 starting_value                    = false,
                 burnin::Integer                   = 0,
-                output_samples_frequency::Integer = chain_length>1000 ? div(chain_length,1000) : 1,
+                output_samples_frequency::Union{Nothing,Integer} = nothing,
                 update_priors_frequency::Integer  = 0,
                 #Methods
                 single_step_analysis            = false, #parameters for single-step analysis
@@ -262,7 +271,10 @@ function runMCMC(mme::MME,df;
                 printout_frequency              = chain_length+1,
                 big_memory                      = false,
                 double_precision                = infer_run_double_precision(mme),
-                fast_blocks                     = false,
+                better_mixing::Bool             = false,
+                better_mixing_window            = nothing,
+                better_mixing_rounds            = nothing,
+                fast_blocks                     = better_mixing,
                 shared_genotypes::Union{Bool,Symbol} = :auto,
                 independent_blocks              = false,
                 compute::Union{Nothing,Symbol}   = nothing,
@@ -270,13 +282,12 @@ function runMCMC(mme::MME,df;
                 packed_block_size::Int           = 256,
                 packed_gram_cache::Union{Nothing,Symbol,AbstractString} = :auto,
                 local_bayesc::Union{Nothing,LocalBayesC} = nothing,
-                better_mixing::Bool             = false,
                 memory_guard                    = :error,
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
                 output_folder                     = "results",
                 output_marker_effect_samples::Union{Bool,Nothing} = nothing,
-                marker_trace_frequency::Integer    = output_samples_frequency,
+                marker_trace_frequency::Union{Nothing,Integer} = nothing,
                 marker_trace_format::Symbol        = :text,
                 disk_guard_ratio::Real             = 0.80,
                 output_samples_for_all_parameters = false,
@@ -331,9 +342,13 @@ function runMCMC(mme::MME,df;
     end
     automatic_probit = nothing
     if better_mixing
+        isnothing(local_bayesc) || throw(ArgumentError(
+            "better_mixing already includes local exchanges. Use better_mixing_window and better_mixing_rounds."))
+        local_bayesc = mixing_local_config(better_mixing_window, better_mixing_rounds)
         automatic_probit = validate_better_mixing(mme, device, fast_blocks, independent_blocks,
             local_bayesc, burnin, heterogeneous_residuals, causal_structure)
-        local_bayesc = MIXING_LOCAL
+    elseif !isnothing(better_mixing_window) || !isnothing(better_mixing_rounds)
+        throw(ArgumentError("better_mixing_window and better_mixing_rounds require better_mixing=true."))
     elseif !isnothing(local_bayesc)
         validate_local_bayesc(local_bayesc, mme, device, fast_blocks, independent_blocks)
     end
@@ -440,7 +455,10 @@ function runMCMC(mme::MME,df;
     df_whole,train_index = make_dataframes(df,mme; is_sem=causal_structure !== false)
     schedule = resolve_mcmc_schedule(mme, chain_length, burnin, output_samples_frequency,
                                      fast_blocks, RRM; training_rows=single_step_analysis ? length(train_index) : nothing)
+    output_samples_frequency = schedule.output_samples_frequency
+    marker_trace_frequency = something(marker_trace_frequency, output_samples_frequency)
     mme.MCMCinfo.chain_length = schedule.passes
+    mme.MCMCinfo.output_samples_frequency = output_samples_frequency
     mme.MCMCinfo.fast_blocks = schedule.fast_blocks
     mme.MCMCinfo.block_summary = schedule.block_summary
     trace = with_mixing_annotations(mme, automatic_probit) do
@@ -622,8 +640,9 @@ function runMCMC(mme::MME,df;
                     starts = mme.MCMCinfo.fast_blocks
                     workspace_bytes = isnothing(local_bayesc) ?
                         cpu_fast_block_workspace_bytes(Mi.stream_backend, starts) :
-                        packed_local_bytes(Mi.stream_backend, local_bayesc, Int(fast_blocks))
-                    better_mixing && (workspace_bytes += better_mixing_bytes(Mi))
+                        packed_local_bytes(Mi.stream_backend, local_bayesc, schedule.block_summary.width;
+                                           mixing=better_mixing)
+                    better_mixing && (workspace_bytes += better_mixing_bytes(Mi, local_bayesc.width))
                     if packed_multitrait
                         width, _ = fast_block_gram_shape(Mi.stream_backend, starts)
                         workspace_bytes += 2 * sizeof(Float64) * Int128(width) * mme.nModels
@@ -684,7 +703,8 @@ function runMCMC(mme::MME,df;
                                                  trace.estimated_bytes + trace.parameter_bytes)
             end
             setup_seconds = @elapsed packed_workspace = if !isnothing(local_bayesc)
-                PackedLocalBayesC(backend, local_bayesc, Int(fast_blocks), packed_gram_cache)
+                PackedLocalBayesC(backend, local_bayesc, schedule.block_summary.width, packed_gram_cache;
+                                  mixing=better_mixing)
             elseif metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             elseif packed_multitrait
@@ -706,7 +726,7 @@ function runMCMC(mme::MME,df;
                     ann = only(mme.M).annotations
                     mixing = BetterMixing(packed_workspace, ann)
                     mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
-                    mixing_report!(mme.output, mixing, ann)
+                    mixing_report!(mme.output, mixing, ann, packed_workspace)
                 end
             else
                 mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
@@ -717,7 +737,7 @@ function runMCMC(mme::MME,df;
                     width=[w.config.width], rounds=[w.config.rounds], every=[w.config.every],
                     sweeps=[w.sweep], local_passes=[w.local_passes], attempts=[w.attempts],
                     changes=[w.changes], setup_seconds=[setup_seconds],
-                    workspace_bytes=[packed_local_bytes(w.plain.backend, w.config, w.inner)])
+                    workspace_bytes=[packed_local_bytes(w.plain.backend, w.config, w.inner; mixing=better_mixing)])
             end
         finally
             if packed_workspace isa Union{CPUPackedOrdinaryWorkspace,CPUPackedFastBlockWorkspace,PackedLocalBayesC}

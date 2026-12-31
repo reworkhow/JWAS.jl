@@ -64,7 +64,13 @@ using Test, JWAS, Random, DataFrames, CSV
                 end
             end
             withmodel(prior) do model
-                for extra in ((;fast_blocks=false), (;fast_blocks=8), (;fast_blocks=true),
+                for extra in ((;fast_blocks=false), (;fast_blocks=0), (;fast_blocks=16.0),
+                        (;better_mixing_window=0), (;better_mixing_window=m+1),
+                        (;better_mixing_window=true), (;better_mixing_window=16.5),
+                        (;better_mixing_rounds=0), (;better_mixing_rounds=-1),
+                        (;better_mixing_rounds=true), (;better_mixing_rounds=2.5),
+                        (;better_mixing=false,better_mixing_window=13),
+                        (;better_mixing=false,better_mixing_rounds=3),
                         (;fast_blocks=[1,17]), (;burnin=499), (;local_bayesc=LocalBayesC()),
                         (;compute=:metal), (;independent_blocks=true), (;double_precision=true),
                         (;heterogeneous_residuals=true), (;single_step_analysis=true))
@@ -76,12 +82,18 @@ using Test, JWAS, Random, DataFrames, CSV
         end
 
         function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, inputs=(;),
-                     expected_prior="InverseGamma(3, 0.08)", kwargs...)
+                     fast_blocks=16, expected_prior="InverseGamma(3, 0.08)", kwargs...)
             folder = joinpath(root,label)
+            # nothing here means omit the keyword entirely from the public call.
+            blocks = isnothing(fast_blocks) ? (;) : (;fast_blocks)
+            interval = isnothing(frequency) ? (;) : (;output_samples_frequency=frequency)
+            inner = (isnothing(fast_blocks) || fast_blocks === true) ? isqrt(n) : fast_blocks
+            window = get(kwargs,:better_mixing_window,384)
+            rounds = get(kwargs,:better_mixing_rounds,8)
             withmodel(cfg; inputs...) do model
                 original = only(model.M).annotations
-                out = runMCMC(model,copy(data); chain_length=16*passes,burnin,seed,fast_blocks=16,
-                    output_folder=folder, output_samples_frequency=frequency,
+                out = runMCMC(model,copy(data); chain_length=inner*passes,burnin,seed,blocks...,
+                    output_folder=folder, interval...,
                     output_marker_effect_samples=false,outputEBV=false,output_heritability=false,
                     printout_model_info=false,packed_gram_cache=nothing,kwargs...)
                 next = rand(UInt64,4)
@@ -107,18 +119,27 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
                     meta = only(eachrow(out["MCMC metadata"]))
-                    @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,frequency))
+                    @test meta.output_samples_frequency == something(frequency, 1)
+                    @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,meta.output_samples_frequency))
                     summary = only(eachrow(out["Better mixing"]))
                     @test summary.adaptation_passes == 500
-                    @test summary.inner_block_width == 16
+                    @test summary.inner_block_width == inner
+                    @test (summary.exchange_window,summary.exchange_rounds) == (window,rounds)
+                    @test summary.separate_sweep == (window % inner != 0 || (window ÷ 2) % inner != 0)
+                    @test model.MCMCinfo.fast_blocks == collect(1:inner:m)
                     @test summary.hmc_attempts == passes
-                    @test 0 < summary.hmc_accepted <= passes
                     @test summary.global_stages == 24 && summary.slope_stages == 8
-                    @test 0 < summary.global_accepted <= summary.global_attempts
-                    @test 0 < summary.slope_accepted <= summary.slope_attempts
+                    @test 0 <= summary.hmc_accepted <= passes
+                    @test 0 <= summary.global_accepted <= summary.global_attempts
+                    @test 0 <= summary.slope_accepted <= summary.slope_attempts
+                    if (inner,window,rounds) == (16,384,8)
+                        @test min(summary.hmc_accepted,summary.global_accepted,summary.slope_accepted) > 0
+                    end
                     @test summary.global_attempts + summary.slope_attempts == passes-1
-                    @test only(out["Local BayesC"].local_passes) == passes-1
-                    @test only(out["Local BayesC"].rounds) == 8
+                    exchanges = only(eachrow(out["Local BayesC"]))
+                    @test (exchanges.width,exchanges.rounds,exchanges.local_passes) == (window,rounds,passes-1)
+                    # For 393 markers, widths 384 and 13 give equal window counts on either origin.
+                    @test exchanges.attempts == cld(m,window)*rounds*(passes-1)
                     rule = out["Better mixing slopes"]
                     @test rule.slope == 1:3
                     @test rule.prevalence ≈ vec(sum(A,dims=1)) ./ m
@@ -155,6 +176,17 @@ using Test, JWAS, Random, DataFrames, CSV
                 end
                 return (files=Dict(name=>read(joinpath(folder,name)) for name in readdir(folder)),next=next)
             end
+        end
+        @testset "Fast blocks and exchange windows resolve independently" begin
+            defaults = fit("defaults",prior,512;better_mixing=true)
+            @test defaults == fit("explicit_defaults",prior,512;better_mixing=true,
+                                    better_mixing_window=384,better_mixing_rounds=8)
+            automatic = fit("automatic",prior,512;better_mixing=true,fast_blocks=true)
+            @test automatic == fit("omitted",prior,512;better_mixing=true,fast_blocks=nothing,frequency=nothing)
+            @test automatic == fit("sqrt",prior,512;better_mixing=true,fast_blocks=isqrt(n))
+            fit("crossing",nothing,512;better_mixing=true,fast_blocks=210)
+            fit("narrow_window",prior,512;better_mixing=true,fast_blocks=16,
+                better_mixing_window=13,better_mixing_rounds=3)
         end
         @testset "Automatic prior matches an explicit BayesCProbit()" begin
             for (i, inputs) in enumerate(((;), (;Pi=fill(0.95,m), annotation_storage=:dense)))

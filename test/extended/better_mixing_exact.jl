@@ -108,7 +108,7 @@ function check_chain(w,seed,target,cfg,ig)
     z = maximum(err ./ max.(vec(std(batches,dims=2))./sqrt(size(batches,2)),0.0005))
     support = maximum(err[nmoments+1:end])
     moment = maximum(err[1:nmoments])
-    println((;estimated,seed,accepted=mix.accepted,z,support,moment))
+    println((;estimated,seed,inner=w.inner,window=w.config.width,accepted=mix.accepted,z,support,moment))
     @test mix.tuning.frozen && mix.tuning.observations == 400
     @test sum(mix.attempts) == 50999 && all(0 .< mix.accepted .< mix.attempts)
     @test z < 5
@@ -138,8 +138,10 @@ const PRIORS = (
             backend = JWAS.Packed2BitBackend("",file,io,7,4,4,2,true,ones(Float32,4),
                 Float32.(diag(X'*X)),fill(0.5f0,4),2.,string.(1:7),string.(1:4),
                 collect(1:4),true,zeros(UInt8,2))
-            for seed in (14,27,40,53)
-                w = JWAS.PackedLocalBayesC(backend,LocalBayesC(width=2,rounds=8),1,nothing)
+            # Both schedules must reproduce the same posterior, including
+            # when the Gibbs blocks cross exchange-window boundaries.
+            for (inner,width) in ((1,2),(2,3)), seed in (14,27,40,53)
+                w = JWAS.PackedLocalBayesC(backend,LocalBayesC(;width,rounds=8),inner,nothing; mixing=true)
                 try
                     check_chain(w,seed,target,cfg,ig)
                 finally

@@ -21,7 +21,7 @@ on every pass after burn-in.
 
 ```julia
 out = runMCMC(model, phenotypes; fast_blocks=true,
-              chain_length=100_000, burnin=100, output_samples_frequency=1)
+              chain_length=100_000, burnin=100)
 ```
 
 Before sampling, JWAS prints the schedule.
@@ -46,13 +46,16 @@ The last of the 4,485 blocks contains 68 SNPs. After discarding 100
 of the 448 passes, JWAS has 348 passes left. The number of draws is
 `div(passes - burnin, output_samples_frequency)`.
 
-!!! warning "The default interval can leave very few draws"
-    The default interval uses the requested chain length. For a request
-    of 100,000 it is 100, so omitting `output_samples_frequency=1` above
-    would leave only **3 draws**. JWAS warns when a fast-block schedule
-    retains 1 to 9 draws, even if `printout_model_info=false` hides the
-    schedule. It rejects a schedule with no draws. Reduce the interval
-    to save more often or increase `chain_length` to run more passes.
+When you omit `output_samples_frequency`, JWAS uses
+`max(1, div(passes - burnin, 1000))` for all fast-block schedules,
+including explicit block starts. Here the interval is 1, so JWAS retains
+all **348 draws**. Setting `output_samples_frequency=100` explicitly
+would retain only **3 draws**, at passes 200, 300 and 400.
+
+JWAS warns when a fast-block schedule retains 1 to 9 draws, even if
+`printout_model_info=false` hides the schedule. It rejects a schedule
+with no draws. Reduce the interval to save more often or increase
+`chain_length` to run more passes.
 
 The count refers to draws used for posterior summaries. You can save
 [marker-effect traces less frequently](workflow.md#Posterior-draws-and-marker-traces)

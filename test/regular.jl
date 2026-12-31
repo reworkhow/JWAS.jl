@@ -126,6 +126,7 @@ println()
             include(joinpath(@__DIR__, "unit", "test_packed_local_bayesc.jl"))
             include(joinpath(@__DIR__, "unit", "test_centered_probit.jl"))
             include(joinpath(@__DIR__, "unit", "test_staged_bayesc.jl"))
+            include(joinpath(@__DIR__, "unit", "test_mixing_schedule.jl"))
             include(joinpath(@__DIR__, "unit", "test_better_mixing.jl"))
         end
 

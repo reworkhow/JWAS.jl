@@ -430,10 +430,15 @@ block starts already count outer passes. Burn-in and both intervals below
 refer to these passes. Check the [fast-block schedule](block_bayesc.md#Chain-length-and-saved-draws)
 printed before sampling to see how many draws the fit will retain.
 
+The default `output_samples_frequency` is `max(1, div(passes - burnin, 1000))`
+for fast blocks. Ordinary and random-regression fits continue to use
+`max(1, div(chain_length, 1000))`. To limit disk use while retaining more
+draws for posterior summaries, set a longer interval for marker effects.
+
 ```julia
 out = runMCMC(model, phenotypes;
               chain_length=100_000, fast_blocks=true, burnin=48,
-              output_samples_frequency=1, marker_trace_frequency=20,
+              marker_trace_frequency=20,
               disk_guard_ratio=0.80)
 out["MCMC metadata"]
 ```
