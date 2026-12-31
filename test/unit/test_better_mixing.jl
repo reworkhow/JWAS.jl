@@ -17,10 +17,12 @@ using Test, JWAS, Random, DataFrames, CSV
         A = Float64[isodd(j ÷ k) for j in 1:m, k in (1,4,7)]
         prior = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5,slope_sd=0.2)
 
-        function withmodel(f, config; estimate_variance=true, residual=true)
+        function withmodel(f, config; estimate_variance=true, residual=true, annotations=A,
+                           annotation_storage=:auto, Pi=0.985)
+            options = isnothing(config) ? (;) : (; annotation_sampler=config)
             global mixing_test_term = get_genotypes(packed,0.02; storage=:packed, method="BayesC",
-                Pi=0.985, G_is_marker_variance=true, estimate_variance, estimatePi=true,
-                annotations=A, annotation_sampler=config)
+                Pi, G_is_marker_variance=true, estimate_variance, estimatePi=true,
+                annotations, annotation_storage, options...)
             model = nothing
             try
                 model = build_model("y = intercept + mixing_test_term",1.0; estimate_variance=residual)
@@ -31,15 +33,30 @@ using Test, JWAS, Random, DataFrames, CSV
             end
         end
 
-        @testset "Reject changes of prior or computation before creating output" begin
+        @testset "Reject unsupported configurations before creating output" begin
             invalid = joinpath(root,"invalid")
             opts = (; better_mixing=true, burnin=500, chain_length=16*520, fast_blocks=16,
                     output_folder=invalid, output_samples_frequency=1)
-            for cfg in (nothing, BayesCProbit(sweeps=2), BayesCProbit(slope_sd=0.2,sweeps=2),
+            for cfg in (BayesCProbit(sweeps=2), BayesCProbit(slope_sd=0.2,sweeps=2),
                         (BayesCProbit(slope_sd=0.2,sampler=s) for s in (:mean,:slice,:liability))...)
                 withmodel(cfg) do model
                     @test_throws ArgumentError runMCMC(model, copy(data); opts...)
                 end
+            end
+            for extra in ((;annotations=false), (;annotations=A ./ 2),
+                          (;annotations=A ./ 2,annotation_storage=:dense))
+                withmodel(nothing; extra...) do model
+                    @test_throws ArgumentError runMCMC(model,copy(data); opts...)
+                end
+            end
+            withmodel(nothing) do model
+                mi = only(model.M)
+                raw = mi.annotations
+                mi.π[1] = -0.2
+                @test_throws ArgumentError runMCMC(model,copy(data); opts...)
+                mi.π[1] = 0.985
+                @test_throws ArgumentError runMCMC(model,copy(data); opts...,disk_guard_ratio=0.0)
+                @test mi.annotations === raw
             end
             for extra in ((;estimate_variance=false), (;residual=false))
                 withmodel(prior; extra...) do model
@@ -58,9 +75,10 @@ using Test, JWAS, Random, DataFrames, CSV
             @test !ispath(invalid)
         end
 
-        function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, kwargs...)
+        function fit(label, cfg, passes; burnin=500, seed=1271, frequency=1, inputs=(;), kwargs...)
             folder = joinpath(root,label)
-            withmodel(cfg) do model
+            withmodel(cfg; inputs...) do model
+                original = only(model.M).annotations
                 out = runMCMC(model,copy(data); chain_length=16*passes,burnin,seed,fast_blocks=16,
                     output_folder=folder, output_samples_frequency=frequency,
                     output_marker_effect_samples=false,outputEBV=false,output_heritability=false,
@@ -68,13 +86,25 @@ using Test, JWAS, Random, DataFrames, CSV
                 next = rand(UInt64,4)
                 mi = only(model.M)
                 ann = mi.annotations
+                @test ann === original
                 @test only(mi.α) == only(mi.β) .* only(mi.δ)
                 if haskey(out,"Better mixing")
-                    @test cfg === ann.probit
+                    resolved = something(cfg, BayesCProbit())
+                    if isnothing(cfg)
+                        @test ann isa JWAS.MarkerAnnotations
+                        @test mixing_test_term.annotations isa JWAS.MarkerAnnotations
+                    else
+                        @test cfg === ann.probit
+                        @test sum(ann.groups.selected) == count(isone,only(mi.δ))
+                    end
+                    settings = only(eachrow(out["Better mixing prior"]))
+                    @test settings.intercept_mean == resolved.intercept_mean
+                    @test settings.intercept_sd == resolved.intercept_sd
+                    @test settings.slope_variance_prior == (isnothing(resolved.slope_sd) ?
+                          "InverseGamma(1, 1)" : "Fixed SD $(resolved.slope_sd)")
                     @test isfinite(ann.variance) && ann.variance > 0
                     @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
-                    @test sum(ann.groups.selected) == count(isone,only(mi.δ))
                     meta = only(eachrow(out["MCMC metadata"]))
                     @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,frequency))
                     summary = only(eachrow(out["Better mixing"]))
@@ -93,21 +123,25 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test rule.prevalence ≈ vec(sum(A,dims=1)) ./ m
                     @test sum(rule.probability) ≈ 1 && minimum(rule.probability) >= 0.05/3
                     @test all(0 .<= rule.center .<= 1) && all(0.06 .<= rule.step .<= 0.2)
-                    for name in ("Better mixing","Better mixing slopes")
+                    for name in ("Better mixing","Better mixing slopes","Better mixing prior")
                         @test CSV.read(joinpath(folder, replace(name," "=>"_")*".txt"),DataFrame) == out[name]
                     end
                     draws = CSV.read(joinpath(folder,"MCMC_samples_annotation_mixing_test_term.txt"),DataFrame)
                     @test nrow(draws) == meta.retained_draws
                     @test draws.selected[end] == count(isone,only(mi.δ))
                     @test last(draws.slope_variance) == ann.variance
-                    if isnothing(cfg.slope_sd)
+                    @test isfile(joinpath(folder,"MCMC_samples_pi_mixing_test_term.txt")) == !resolved.compact
+                    @test model.MCMCinfo.marker_trace.parameter_row_bytes ==
+                          (length(ann.coefficients)+3)*26 + (resolved.compact ? 0 : m*26+1)
+                    if isnothing(resolved.slope_sd)
                         @test allunique(draws.slope_variance)
                         @test all(x -> isfinite(x) && x > 0, draws.slope_variance)
                     else
-                        @test all(draws.slope_variance .== cfg.slope_sd^2)
+                        @test all(draws.slope_variance .== resolved.slope_sd^2)
                     end
                     return (;rule,draws,next,summary=out["Better mixing"])
                 end
+                @test !haskey(out,"Better mixing prior")
                 @test !haskey(out,"Local BayesC") && !haskey(out,"Better mixing slopes")
                 if isnothing(cfg)
                     @test typeof(ann) === JWAS.MarkerAnnotations
@@ -120,6 +154,14 @@ using Test, JWAS, Random, DataFrames, CSV
                 end
                 return (files=Dict(name=>read(joinpath(folder,name)) for name in readdir(folder)),next=next)
             end
+        end
+        @testset "Automatic prior matches an explicit BayesCProbit()" begin
+            for (i, inputs) in enumerate(((;), (;Pi=fill(0.95,m), annotation_storage=:dense)))
+                auto = fit("auto$i",nothing,524;better_mixing=true,inputs,seed=1271+i)
+                explicit = fit("explicit$i",BayesCProbit(),524;better_mixing=true,inputs,seed=1271+i)
+                @test auto == explicit
+            end
+            fit("expanded",BayesCProbit(compact=false),524;better_mixing=true)
         end
         @testset "Fresh workspace, fixed adaptation boundary, reproducibility" begin
             estimated = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5)

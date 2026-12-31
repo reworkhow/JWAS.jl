@@ -10,7 +10,8 @@ const R = 0.85
 const D = hcat(ones(4),[1.,0.,1.,0.])
 const SUPPORTS = [findall(j -> isodd(mask >> (j-1)),1:4) for mask in 0:15]
 
-function reference(n; estimated=false)
+function reference(n, cfg)
+    estimated = isnothing(cfg.slope_sd)
     # Gauss-Hermite for the Gaussian priors. The first row of the eigenvectors
     # supplies square roots of the normalized quadrature weights.
     h = eigen(SymTridiagonal(zeros(n),sqrt.(1.:n-1)))
@@ -22,8 +23,8 @@ function reference(n; estimated=false)
     slope = estimated ? eigen(SymTridiagonal(zeros(n),k ./ sqrt.(4 .* k.^2 .- 1))) : h
     prior = zeros(16,estimated ? 5 : 3)
     for i in 1:n, j in 1:n
-        a, t = -0.6+0.7*h.values[i], slope.values[j]
-        b = estimated ? sqrt(2)*t/sqrt(1-t^2) : 0.5*t
+        a, t = cfg.intercept_mean + cfg.intercept_sd*h.values[i], slope.values[j]
+        b = estimated ? sqrt(2)*t/sqrt(1-t^2) : cfg.slope_sd*t
         stats = estimated ? [1,a,t,3/(2+b^2),3*t^2/(2+b^2)] : [1,a,b]
         q = clamp.(ccdf.(Normal(),D*[a,b]),eps(),1-eps())
         for (k,S) in enumerate(SUPPORTS)
@@ -45,9 +46,9 @@ function reference(n; estimated=false)
     return [vec(sum(joint[:,2:end],dims=1));joint[:,1]]
 end
 
-function check_chain(w,seed,target; estimated=false)
+function check_chain(w,seed,target,cfg)
     Random.seed!(seed)
-    cfg = BayesCProbit(intercept_mean=-0.6,intercept_sd=0.7,slope_sd=estimated ? nothing : 0.5)
+    estimated = isnothing(cfg.slope_sd)
     ann = JWAS.MarkerAnnotations(D;probit=cfg)
     ann.coefficients .= [-0.5,0.35]
     mix = JWAS.BetterMixing(w,ann)
@@ -102,9 +103,12 @@ function check_chain(w,seed,target; estimated=false)
     @test moment < 0.035
 end
 
-@testset "Adaptive BayesC vs. 16 enumerated supports and moments, estimated=$estimated" for estimated in (false,true)
-    target = reference(128; estimated)
-    @test maximum(abs,target.-reference(64; estimated)) < 1e-5
+const PRIORS = (BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7, slope_sd=0.5),
+                BayesCProbit(intercept_mean=-0.6, intercept_sd=0.7),
+                BayesCProbit())
+@testset "Adaptive BayesC vs. 16 enumerated supports and moments, $cfg" for cfg in PRIORS
+    target = reference(128, cfg)
+    @test maximum(abs,target.-reference(64, cfg)) < 1e-5
     mktempdir() do dir
         packed = zeros(UInt8,2,4)
         for j in 1:4, i in 1:7
@@ -119,7 +123,7 @@ end
             for seed in (14,27,40,53)
                 w = JWAS.PackedLocalBayesC(backend,LocalBayesC(width=2,rounds=8),1,nothing)
                 try
-                    check_chain(w,seed,target; estimated)
+                    check_chain(w,seed,target,cfg)
                 finally
                     JWAS.release_cpu_buffers!(w)
                 end
