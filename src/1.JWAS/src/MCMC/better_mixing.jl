@@ -1,18 +1,25 @@
 # The improved sampler uses the explicit probit prior when supplied.
 # Otherwise it wraps the existing annotation state for this run only.
 const MIXING_WARMUP = 500
-const MIXING_LOCAL = LocalBayesC(width=384, rounds=8, every=1)
+const MIXING_WINDOW = 384
+const MIXING_ROUNDS = 8
 const MIXING_GLOBAL_STAGES = 24
 const MIXING_SLOPE_STAGES = 8
 const MIXING_GLOBAL_PROBABILITY = 0.45
 
+function mixing_local_config(window, rounds)
+    width = something(window, MIXING_WINDOW)
+    count = something(rounds, MIXING_ROUNDS)
+    for (name, value) in ((:better_mixing_window, width), (:better_mixing_rounds, count))
+        value isa Integer && !(value isa Bool) && 0 < value <= typemax(Int) ||
+            throw(ArgumentError("$name must be a positive integer."))
+    end
+    return LocalBayesC(width=Int(width), rounds=Int(count), every=1)
+end
+
 function validate_better_mixing(mme, device, fast_blocks, independent_blocks,
-                                local_bayesc, burnin, heterogeneous_residuals, causal_structure)
-    isnothing(local_bayesc) || throw(ArgumentError(
-        "better_mixing=true already includes local exchanges. Omit local_bayesc."))
-    fast_blocks isa Integer && fast_blocks == 16 || throw(ArgumentError(
-        "better_mixing=true requires fast_blocks=16. The option never changes fast_blocks."))
-    validate_local_bayesc(MIXING_LOCAL, mme, device, fast_blocks, independent_blocks)
+                                cfg, burnin, heterogeneous_residuals, causal_structure)
+    validate_local_bayesc(cfg, mme, device, fast_blocks, independent_blocks; mixing=true)
     !heterogeneous_residuals && causal_structure === false ||
         throw(ArgumentError("better_mixing requires homogeneous residuals and no SEM."))
     burnin >= MIXING_WARMUP || throw(ArgumentError(
@@ -52,10 +59,10 @@ end
 
 # Allow for an all-unique design in the memory guard. This includes grouped
 # indices, centered setup matrices and the largest intermediate ladder.
-function better_mixing_bytes(mi)
+function better_mixing_bytes(mi, width)
     m = Int128(mi.nMarkers)
     p = Int128(size(mi.annotations.design_matrix,2))
-    return staged_bayesc_bytes(mi.nObs, m, m, MIXING_LOCAL.width, MIXING_GLOBAL_STAGES) +
+    return staged_bayesc_bytes(mi.nObs, m, m, width, MIXING_GLOBAL_STAGES) +
            sizeof(Float64) * (m*(5p + 12) + 10p*p + 20p)
 end
 
@@ -169,7 +176,7 @@ function mixing_path!(s::BetterMixing, w, mi, r, vare)
     return nothing
 end
 
-function mixing_report!(out, s, ann)
+function mixing_report!(out, s, ann, workspace)
     t = s.tuning
     t.frozen || error("better_mixing adaptation did not complete.")
     cfg = ann.probit
@@ -184,7 +191,9 @@ function mixing_report!(out, s, ann)
     out["Better mixing prior"] = DataFrame(intercept_mean=[cfg.intercept_mean],
         intercept_sd=[cfg.intercept_sd], slope_variance_prior=[prior])
     out["Better mixing"] = DataFrame(
-        adaptation_passes=[MIXING_WARMUP], inner_block_width=[16],
+        adaptation_passes=[MIXING_WARMUP], inner_block_width=[workspace.inner],
+        exchange_window=[workspace.config.width], exchange_rounds=[workspace.config.rounds],
+        separate_sweep=[!isnothing(workspace.fast)],
         hmc_attempts=[ann.groups.moves[1]], hmc_accepted=[ann.groups.moves[2]],
         global_stages=[MIXING_GLOBAL_STAGES], global_attempts=[s.attempts[1]],
         global_accepted=[s.accepted[1]], slope_stages=[MIXING_SLOPE_STAGES],

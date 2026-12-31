@@ -354,11 +354,63 @@ With `better_mixing=false`, the configured `:auto` sampler uses grouped slice
 updates. Omitting `annotation_sampler` altogether changes both the intercept
 and variance priors when you switch the flag.
 
+### Choosing Gibbs blocks and exchange windows
+
+With `better_mixing=true`, choose the Gibbs block and the local exchange
+window separately. Keep the window fixed while varying the block to study
+the effect of repeated Gibbs sweeps. The defaults reflect the original
+exchange experiments. The best settings can depend on the panel.
+
+| Keyword | Default with mixing enabled | Effect |
+| --- | --- | --- |
+| `fast_blocks` | `true` | Use the integer square root of the genotype row count, or specify a positive integer width. |
+| `better_mixing_window` | `384` | Number of adjacent SNPs eligible for local exchanges together. The staged proposal uses these windows too. |
+| `better_mixing_rounds` | `8` | Number of auxiliary marker-set draws per window from pass two onward. |
+
+For 44,211 genotype rows, automatic sizing gives 210 SNPs per full Gibbs
+block. The following call fixes that width and uses the default exchange
+settings explicitly. It requests 500 warm-up passes and 400 saved draws.
+
+```julia
+out = runMCMC(model, copy(phenotypes); better_mixing=true,
+    fast_blocks=210, better_mixing_window=384, better_mixing_rounds=8,
+    chain_length=210 * (500 + 400), burnin=500, output_samples_frequency=1,
+    output_marker_effect_samples=false)
+```
+
+Changing either exchange setting leaves the Gibbs schedule unchanged.
+When changing the Gibbs width, multiply the desired number of outer
+passes by the new width to set `chain_length`. To reproduce the original
+mixing schedule, supply `fast_blocks=16` as in the four-chain example.
+Without `better_mixing=true`, fast blocks remain off by default and the
+two exchange keywords are unavailable.
+
+Each exchange scan randomly chooses between two origins separated by
+half a window, rounded down. If both sets of window boundaries fall
+between Gibbs blocks, JWAS combines the local and Gibbs updates in one
+scan. Otherwise it completes the local exchanges before a separate Gibbs
+scan. Both scans carry the current individual residual forward. A Gibbs
+block crossing a window boundary keeps its full width and repeat count.
+Only the final block at the end of the panel can be short.
+
+The separate scan can increase runtime and memory. JWAS reuses the
+unshifted workspace if the grids coincide. Otherwise it needs additional
+cross-products for the Gibbs blocks. With an explicit `packed_gram_cache`
+path, the shifted window and additional Gibbs caches use the suffixes
+`.shifted` and `.fast`, respectively. Choose a fresh explicit cache path
+when changing either width. The default `:auto` cache distinguishes
+the layouts automatically.
+
 ### Supported fits
 
-- Use one continuous trait and one centered packed BayesC term with at
-  least 384 markers, unit residual weights, Float32 computation on CPU and
-  sequential `fast_blocks=16`. Keep the markers in genomic order.
+- Use one continuous trait and one centered packed BayesC term, unit
+  residual weights, Float32 computation on CPU and ordered fast blocks.
+  Keep the markers in genomic order. The Gibbs width must be smaller
+  than the marker count. Explicit block-start vectors and `fast_blocks=false`
+  are unsupported with mixing enabled.
+- Use positive integers for the exchange window and rounds. Choose a
+  window no larger than the marker count, including for small test panels.
+  Neither width needs to divide the other.
 - Use at least one nonconstant binary feature. The columns including the
   intercept must have full rank. If you supply `BayesCProbit`, keep
   `sampler=:auto` and `sweeps=1`.
@@ -370,9 +422,9 @@ and variance priors when you switch the flag.
 
 ### What one outer pass does
 
-1. Update the individual-level residual and markers with the existing
-   ordered 16-marker blocks. From pass two, add eight local exchanges in
-   each 384-marker window, with a randomized choice of window origin.
+1. Update markers and the individual residual using ordered Gibbs blocks.
+   From pass two, include local exchanges at the requested window and round
+   settings using the scan order described above.
 2. From pass two, make **one** staged proposal. With probability 0.45 it
    moves the probit intercept and marker variance together over 24 stages.
    Otherwise it moves a slope with a compensating intercept offset and
@@ -412,8 +464,9 @@ synthetic benchmark missed some diagnostic thresholds at this length.
   table as `Better_mixing_prior.txt` when `better_mixing=true`.
 - `out["MCMC metadata"]` reports the actual passes and saved draws.
   `out["Local BayesC"]` describes local moves and the local workspace.
-  `out["Better mixing"]` counts HMC and both types of staged proposals
-  including burn-in. `out["Better mixing slopes"]` gives the frozen
+  `out["Better mixing"]` records `inner_block_width`, `exchange_window`,
+  `exchange_rounds` and `separate_sweep`. It counts HMC and both types
+  of staged proposals including burn-in. `out["Better mixing slopes"]` gives the frozen
   settings in annotation input order. Slope probabilities are conditional
   on choosing the slope branch.
 - For the example term, `MCMC_samples_annotation_genotypes.txt` contains

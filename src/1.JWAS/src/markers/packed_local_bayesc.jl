@@ -20,14 +20,24 @@ struct LocalBayesC
     end
 end
 
-function validate_local_bayesc(cfg::LocalBayesC, mme, device, fast_blocks, independent_blocks)
+function validate_local_bayesc(cfg::LocalBayesC, mme, device, fast_blocks, independent_blocks;
+                               mixing=false)
     (device === :cpu && !independent_blocks && mme.nModels==1 &&
      mme.M != 0 && length(mme.M)==1 && only(mme.M).storage_mode===:stream &&
      only(mme.M).method=="BayesC" && all(==("continuous"),mme.traits_type)) ||
         throw(ArgumentError("LocalBayesC requires a single continuous trait and one ordered packed CPU BayesC term."))
-    (fast_blocks isa Integer && !(fast_blocks isa Bool) && fast_blocks>0 &&
-     cfg.width % fast_blocks == 0 && cfg.width <= only(mme.M).nMarkers) ||
-        throw(ArgumentError("LocalBayesC width must be a multiple of an integer fast_blocks size and cannot exceed the marker count."))
+    if mixing
+        m = only(mme.M).nMarkers
+        cfg.width <= m || throw(ArgumentError(
+            "better_mixing_window ($(cfg.width)) cannot exceed the marker count ($m). Set a smaller window."))
+        (fast_blocks === true || (fast_blocks isa Integer && 0 < fast_blocks < m)) ||
+            throw(ArgumentError("better_mixing requires fast_blocks=true or a positive integer smaller than the marker count."))
+    else
+        (fast_blocks isa Integer && !(fast_blocks isa Bool) && fast_blocks>0 &&
+         cfg.width % fast_blocks == 0 && cfg.width <= only(mme.M).nMarkers) ||
+            throw(ArgumentError("LocalBayesC width must be a multiple of an integer fast_blocks size and cannot exceed the marker count."))
+    end
+    return true
 end
 
 # One workspace per concurrent task. Unpack the 256 possible byte patterns
@@ -124,6 +134,7 @@ mutable struct PackedLocalBayesC
     inner::Int
     plain::CPUPackedFastBlockWorkspace
     shifted::CPUPackedFastBlockWorkspace
+    fast::Union{Nothing,CPUPackedFastBlockWorkspace}
     scratch::LocalBayesCScratch
     lookups::Vector{Vector{PackedScoreQuad}}
     sweep::Int
@@ -132,30 +143,40 @@ mutable struct PackedLocalBayesC
     changes::Int
 end
 
-function local_bayesc_starts(m, width, inner)
+function local_bayesc_starts(m, width, inner; mixing=false)
     a = collect(1:width:m)
-    shift = (width ÷ inner ÷ 2)*inner
+    # Standalone LocalBayesC historically shifts by whole inner blocks.
+    # Better mixing sets its exchange boundaries independently of the Gibbs grid.
+    shift = mixing ? width ÷ 2 : (width ÷ inner ÷ 2)*inner
     b = iszero(shift) ? a : [1; collect((1+shift):width:m)]
-    return a,b
+    # Fusing the two scans is safe only when neither origin cuts a full block.
+    aligned = iszero(width % inner) && iszero(shift % inner)
+    fast = aligned ? nothing : (inner == width ? a : collect(1:inner:m))
+    return a, b, fast
 end
 
-function packed_local_bytes(b, cfg, inner)
-    a,c = local_bayesc_starts(b.nMarkers,cfg.width,inner)
+function packed_local_bytes(b, cfg, inner; mixing=false)
+    a,c,fast = local_bayesc_starts(b.nMarkers,cfg.width,inner; mixing)
     result = cpu_fast_block_workspace_bytes(b,a) + local_bayesc_scratch_bytes(cfg.width)
-    result += sizeof(PackedScoreQuad)*256*local_projection_workers(cfg.width)
+    result += sizeof(PackedScoreQuad)*256*local_projection_workers(max(cfg.width,inner))
+    result += 2*sizeof(Float64)*max(inner-cfg.width,0)
     result += Int128(length(a))*sizeof(Int)
     if c !== a
         result += last(fast_block_gram_shape(b,c))*sizeof(Float32) + Int128(length(c))*sizeof(Int)
     end
+    if !isnothing(fast) && fast !== a
+        result += cpu_fast_block_workspace_bytes(b,fast) + Int128(length(fast))*sizeof(Int)
+    end
     return result
 end
 
-function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache)
-    first, shifted = local_bayesc_starts(b.nMarkers,cfg.width,inner)
+function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache; mixing=false)
+    first, shifted, starts = local_bayesc_starts(b.nMarkers,cfg.width,inner; mixing)
     a = make_cpu_fast_block_workspace(b,first,cache)
     # Reuse all decode and projection buffers. Only the two sets of within-
     # window cross-products and the partition origins have to be distinct.
     c = a
+    fast = nothing
     try
         if shifted !== first
             ngrams = last(fast_block_gram_shape(b,shifted))
@@ -166,9 +187,21 @@ function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache)
                 build_cpu_fast_block_grams!(grams,c)
             end
         end
-        lookups = [packed_score_buffer() for _ in 1:local_projection_workers(cfg.width)]
-        return PackedLocalBayesC(cfg,inner,a,c,LocalBayesCScratch(cfg.width),lookups,0,0,0,0)
+        if starts === first
+            fast = a
+        elseif !isnothing(starts)
+            fastcache = cache isa AbstractString ? string(cache,".fast") : cache
+            fast = make_cpu_fast_block_workspace(b,starts,fastcache)
+        end
+        width = max(cfg.width,inner)
+        lookups = [packed_score_buffer() for _ in 1:local_projection_workers(width)]
+        scratch = LocalBayesCScratch(cfg.width)
+        # Only these two vectors are also used as log probabilities for Gibbs.
+        resize!(scratch.h, width)
+        resize!(scratch.logodds, width)
+        return PackedLocalBayesC(cfg,inner,a,c,fast,scratch,lookups,0,0,0,0)
     catch
+        isnothing(fast) || fast === a || release_cpu_buffers!(fast)
         release_cpu_buffers!(a)
         c===a || release_cpu_buffers!(c)
         rethrow()
@@ -176,6 +209,7 @@ function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache)
 end
 
 function release_cpu_buffers!(w::PackedLocalBayesC)
+    isnothing(w.fast) || w.fast === w.plain || release_cpu_buffers!(w.fast)
     release_cpu_buffers!(w.plain)
     w.shifted === w.plain || release_cpu_buffers!(w.shifted)
     nothing
@@ -195,6 +229,16 @@ function cpu_local_bayesc_sweep!(state::PackedLocalBayesC,r,R,V,α,β,δ,norms,q
     active = state.sweep>1 && (state.sweep-2) % state.config.every == 0
     state.local_passes += active
     w = active && rand(Bool) ? state.shifted : state.plain
+    if isnothing(state.fast)
+        return local_bayesc_scan!(state,w,r,R,V,α,β,δ,norms,q,active,true)
+    end
+    # Finish the exchange scan before entering the first Gibbs block. Each
+    # scan projects the same live residual, including all preceding changes.
+    active && local_bayesc_scan!(state,w,r,R,V,α,β,δ,norms,q,true,false)
+    return local_bayesc_scan!(state,state.fast,r,R,V,α,β,δ,norms,q,false,true)
+end
+
+function local_bayesc_scan!(state,w,r,R,V,α,β,δ,norms,q,exchange,gibbs)
     inner = state.inner
     b = w.backend
     invR,invV,logV = inv(R),inv(V),log(V)
@@ -209,28 +253,29 @@ function cpu_local_bayesc_sweep!(state::PackedLocalBayesC,r,R,V,α,β,δ,norms,q
         gram = reshape(view(w.grams,(offset+1):(offset+n*n)),n,n)
         offset += n*n
         local_bayesc_project!(score,w,start,n,r,state.lookups)
-        if active
+        if exchange
             attempts,changes = local_bayesc_window!(Random.default_rng(),state.scratch,score,gram,R,
                 view(α,idx),view(β,idx),view(δ,idx),view(q,idx),V,state.config.rounds)
             state.attempts += attempts
             state.changes += changes
         end
-        # Update the *same* scores after every change. In particular a change
-        # inside a 16-SNP sub-block also changes every later sub-block's score.
-        logq,logp = state.scratch.h,state.scratch.logodds
-        @inbounds for k in 1:n
-            prob = q[start+k-1]
-            logq[k],logp[k] = log(prob),log(1-prob)
-        end
-        for lo in 1:inner:n
-            hi = min(lo+inner-1,n)
-            @inbounds for _ in lo:hi, k in lo:hi
-                j = start+k-1
-                change = bayesabc_draw_marker!(α,β,δ,j,score[k],norms[j],invR,invV,logV,
-                                               V,logq[k],logp[k])
-                if !iszero(change)
-                    @simd for h in 1:n
-                        score[h] += change*gram[h,k]
+        if gibbs
+            # Changes also affect the scores of later blocks in a fused scan.
+            logq,logp = state.scratch.h,state.scratch.logodds
+            @inbounds for k in 1:n
+                prob = q[start+k-1]
+                logq[k],logp[k] = log(prob),log(1-prob)
+            end
+            for lo in 1:inner:n
+                hi = min(lo+inner-1,n)
+                @inbounds for _ in lo:hi, k in lo:hi
+                    j = start+k-1
+                    change = bayesabc_draw_marker!(α,β,δ,j,score[k],norms[j],invR,invV,logV,
+                                                   V,logq[k],logp[k])
+                    if !iszero(change)
+                        @simd for h in 1:n
+                            score[h] += change*gram[h,k]
+                        end
                     end
                 end
             end

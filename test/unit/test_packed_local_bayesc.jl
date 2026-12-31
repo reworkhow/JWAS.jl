@@ -58,12 +58,23 @@ end
 
 # Use the separately tested conditional draws, but compute each score directly
 # from a dense column and update the individual residual after every draw.
-function dense_local_bayesc_reference!(X,r,R,V,α,β,δ,q,inner,cfg,active,origins)
+function dense_local_bayesc_reference!(X,r,R,V,α,β,δ,q,inner,cfg,active,origins,separate)
     shifted = active && rand(Bool)
     starts = origins[1+shifted]
     m = size(X,2)
     scratch = JWAS.LocalBayesCScratch(cfg.width)
     changes = 0
+    function gibbs!(lo, hi)
+        for start in lo:inner:hi
+            block = start:min(start+inner-1,hi)
+            for _ in block, j in block
+                x = view(X,:,j)
+                change = JWAS.bayesabc_draw_marker!(α,β,δ,j,dot(x,r),dot(x,x),
+                    inv(R),inv(V),log(V),V,log(q[j]),log(1-q[j]))
+                r .+= change .* x
+            end
+        end
+    end
     for (i,first) in enumerate(starts)
         last = i == length(starts) ? m : starts[i+1]-1
         idx = first:last
@@ -76,34 +87,36 @@ function dense_local_bayesc_reference!(X,r,R,V,α,β,δ,q,inner,cfg,active,origi
             changes += changed
             r .+= window * (old - α[idx])
         end
-        for lo in first:inner:last
-            block = lo:min(lo+inner-1,last)
-            for _ in block, j in block
-                x = view(X,:,j)
-                change = JWAS.bayesabc_draw_marker!(α,β,δ,j,dot(x,r),dot(x,x),
-                    inv(R),inv(V),log(V),V,log(q[j]),log(1-q[j]))
-                r .+= change .* x
-            end
-        end
+        separate || gibbs!(first,last)
     end
+    # A crossing Gibbs block must keep all its SNPs and its full repeat count.
+    separate && gibbs!(1,m)
     return length(starts)*cfg.rounds*active, changes, rand()
 end
 
-function test_packed_local_sweeps(b,X,y,cfg,inner,origins)
-    state = JWAS.PackedLocalBayesC(b,cfg,inner,nothing)
+function test_packed_local_sweeps(b,X,y,cfg,inner,origins; mixing=false, separate=false, cache=nothing)
+    state = JWAS.PackedLocalBayesC(b,cfg,inner,cache; mixing)
     try
         a, c = state.plain, state.shifted
         @test (a.block_starts, c.block_starts) == origins
-        @test (a === c) == (cfg.width == inner)
+        @test (a === c) == (origins[1] == origins[2])
+        @test isnothing(state.fast) == !separate
+        if separate
+            @test state.fast.block_starts == collect(1:inner:b.nMarkers)
+        end
         @test a.tile === c.tile && a.packed === c.packed
         @test a.delta === c.delta && a.projection === c.projection
-        payload = sum(sizeof,(a.tile,a.packed,a.delta,a.projection,a.block_starts,a.grams))
-        a === c || (payload += sizeof(c.grams) + sizeof(c.block_starts))
+        grids = separate ? (a,c,state.fast) : (a,c)
+        buffers = Base.IdSet{Any}()
+        for w in grids, buf in (w.tile,w.packed,w.delta,w.projection,w.block_starts,w.grams)
+            push!(buffers,buf)
+        end
+        payload = sum(sizeof,buffers)
         payload += sum(k->sizeof(getfield(state.scratch,k)),fieldnames(typeof(state.scratch)))
         payload += sum(sizeof,state.lookups)
-        @test JWAS.packed_local_bytes(b,cfg,inner) == payload
-        @test length(state.lookups) == (VERSION >= v"1.10" ? min(cfg.width,Threads.nthreads()) : 1)
-        for w in (a,c)
+        @test JWAS.packed_local_bytes(b,cfg,inner; mixing) == payload
+        @test length(state.lookups) == (VERSION >= v"1.10" ? min(max(cfg.width,inner),Threads.nthreads()) : 1)
+        for w in grids
             seekstart(b.io)
             offset = 0
             for (i,start) in enumerate(w.block_starts)
@@ -140,7 +153,7 @@ function test_packed_local_sweeps(b,X,y,cfg,inner,origins)
             rr, aa, bb, dd = copy(r), copy(α), copy(β), copy(δ)
             Random.seed!(seed)
             count, changed, next = dense_local_bayesc_reference!(X,rr,R,V,
-                aa,bb,dd,q,inner,cfg,active,origins)
+                aa,bb,dd,q,inner,cfg,active,origins,separate)
             attempts += count
             changes += changed
             Random.seed!(seed)
@@ -158,6 +171,7 @@ function test_packed_local_sweeps(b,X,y,cfg,inner,origins)
     finally
         JWAS.release_cpu_buffers!(state)
         @test isempty(state.plain.grams) && isempty(state.shifted.grams)
+        @test isnothing(state.fast) || isempty(state.fast.grams)
     end
 end
 
@@ -196,6 +210,25 @@ end
                                          ([1,7,13,19],[1,3,9,15,21]))
                 test_packed_local_sweeps(b,X,y,LocalBayesC(width=4,rounds=2,every=2),4,
                                          ([1,5,9,13,17,21],[1,5,9,13,17,21]))
+                # Same window and inner width as above, now with a half-window
+                # shift independent of the Gibbs grid. Only the shifted grid crosses.
+                test_packed_local_sweeps(b,X,y,LocalBayesC(width=4,rounds=2),4,
+                    ([1,5,9,13,17,21],[1,3,7,11,15,19]); mixing=true,separate=true)
+                test_packed_local_sweeps(b,X,y,LocalBayesC(width=8,rounds=2),4,
+                    ([1,9,17],[1,5,13,21]); mixing=true)
+                # Non-divisible width, followed by a Gibbs block wider than
+                # the odd exchange window. The latter has a three-SNP tail.
+                test_packed_local_sweeps(b,X,y,LocalBayesC(width=7,rounds=2),4,
+                    ([1,8,15],[1,4,11,18]); mixing=true,separate=true)
+                cache = joinpath(dir,"crossing_$center.gram")
+                cfg = LocalBayesC(width=5,rounds=2)
+                origins = ([1,6,11,16,21],[1,3,8,13,18])
+                test_packed_local_sweeps(b,X,y,cfg,6,origins; mixing=true,separate=true,cache)
+                files = [cache,cache*".shifted",cache*".fast"]
+                bytes = read.(files)
+                @test all(!isempty,bytes)
+                test_packed_local_sweeps(b,X,y,cfg,6,origins; mixing=true,separate=true,cache)
+                @test read.(files) == bytes
             finally
                 JWAS.close_streaming_backend!(b)
             end
