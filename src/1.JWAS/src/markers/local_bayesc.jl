@@ -24,11 +24,14 @@ struct LocalBayesCScratch
     u::Vector{Float64}
     L::Vector{Float64}
 
-    function LocalBayesCScratch(width::Int)
-        n = _local_triangle_length(width)
+    function LocalBayesCScratch(width::Int; exchange_width::Int=width)
+        width > 0 && 0 <= exchange_width <= width ||
+            throw(ArgumentError("Invalid Local BayesC scratch dimensions."))
+        n = iszero(exchange_width) ? 0 : _local_triangle_length(exchange_width)
         h = Vector{Float64}(undef, width)
-        new(Vector{Int}(undef, width), Vector{Bool}(undef, width), h, similar(h),
-            similar(h), similar(h), Vector{Float64}(undef, n))
+        z = Vector{Float64}(undef, exchange_width)
+        new(Vector{Int}(undef, exchange_width), Vector{Bool}(undef, exchange_width),
+            h, similar(h), z, similar(z), Vector{Float64}(undef, n))
     end
 end
 

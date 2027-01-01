@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- **Changed default for opt-in annotated BayesC.** `better_mixing=true`
+  now updates the centered probit intercept by slice sampling and all
+  annotation slopes jointly by Hamiltonian Monte Carlo (HMC), with the
+  usual ordered marker sweep. `better_mixing=false` is unchanged.
+- To reproduce the v3.8.0 sampler, pass both `staged_proposals=true` and
+  `local_exchanges=true` to `runMCMC` alongside `better_mixing=true`.
+  Each move is optional. JWAS logs one informational message per fit when
+  either is enabled. Both add work per pass and neither has demonstrated a
+  general reduction in time to convergence. `better_mixing_window` requires
+  either move, `better_mixing_rounds` requires Local, and only Staged
+  requires 500 or more burn-in passes for adaptation.
+  See [Annotated BayesC](docs/src/manual/annotated_bayesc.md).
+
 ## v3.8.0 — 2026-12-31
 
 - Base the default fast-block output interval on complete outer passes

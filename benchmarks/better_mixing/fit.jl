@@ -32,6 +32,7 @@ function fit(dir, folder, seed, draws, automatic)
     try
         model = build_model("y = intercept + genotypes")
         result = @timed runMCMC(model, y; seed, fast_blocks=16, better_mixing=true,
+            staged_proposals=true, local_exchanges=true,
             chain_length=16*(draws+500),burnin=500,output_samples_frequency=1,
             printout_model_info=false,output_folder=folder,outputEBV=false,
             output_heritability=false,output_marker_effect_samples=false)
