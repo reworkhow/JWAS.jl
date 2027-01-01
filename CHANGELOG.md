@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## v3.8.0 — 2026-12-31
+
 - Base the default fast-block output interval on complete outer passes
   remaining after burn-in. This can retain more posterior draws and write
   larger trace files. Set `marker_trace_frequency` to save marker effects
