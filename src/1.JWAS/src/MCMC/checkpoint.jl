@@ -2,28 +2,78 @@ import Serialization
 
 # The file contains Julia-serialized data. Only load trusted files. Its
 # checksum detects interrupted transfers, not malicious modification.
-const _HMC_FORMAT = "JWAS-packed-HMC-1\n"
+const _HMC_FORMAT_V1 = "JWAS-packed-HMC-1\n"
+const _HMC_FORMAT = "JWAS-packed-HMC-2\n"
 
 mutable struct HMCCheckpoint
     destination::Union{Nothing,String}
     frequency::Int
     source::Union{Nothing,String}
     signature::Vector{UInt8}
+    expected_pass::Union{Nothing,Int}
+end
+
+# Read only the fixed-size schedule before setting up the model. Never
+# deserialize state until the input signature and payload checksum match.
+function _checkpoint_format(io)
+    format = String(read(io, sizeof(_HMC_FORMAT)))
+    format in (_HMC_FORMAT_V1, _HMC_FORMAT) ||
+        throw(ArgumentError("Unrecognized JWAS checkpoint format."))
+    return format
+end
+
+function _checkpoint_schedule(io)
+    bytes = read(io, 4 * sizeof(Int64))
+    length(bytes) == 4 * sizeof(Int64) || throw(ArgumentError("Incomplete checkpoint schedule."))
+    pass, burnin, frequency, width = reinterpret(Int64, bytes)
+    pass > 0 && burnin >= 0 && frequency > 0 && width > 0 ||
+        throw(ArgumentError("Invalid checkpoint schedule."))
+    return (; pass, burnin, frequency, width)
+end
+
+function continuation_schedule(source, additional, chain_length, burnin, frequency, blocks)
+    isnothing(chain_length) || throw(ArgumentError(
+        "Use additional_iterations or cumulative chain_length, not both."))
+    !(additional isa Bool) && additional > 0 ||
+        throw(ArgumentError("additional_iterations must be a positive number of outer passes."))
+    source isa AbstractString && isfile(source) ||
+        throw(ArgumentError("additional_iterations requires a valid resume_from checkpoint."))
+    saved = open(source, "r") do io
+        _checkpoint_format(io) == _HMC_FORMAT || throw(ArgumentError(
+            "This earlier checkpoint requires cumulative chain_length and the original settings."))
+        skip(io, 64) # model signature and digest
+        _checkpoint_schedule(io)
+    end
+    saved.pass < div(typemax(Int), saved.width) &&
+        additional <= div(typemax(Int) - 1, saved.width) - saved.pass ||
+        throw(ArgumentError("The requested chain length is too large."))
+    (isnothing(burnin) || burnin == saved.burnin) &&
+        (isnothing(frequency) || frequency == saved.frequency) &&
+        (isnothing(blocks) || blocks === true || blocks == saved.width) ||
+        throw(ArgumentError("Keep the saved burn-in, sampling frequency and block width when extending a chain."))
+    target = (saved.pass + Int(additional)) * saved.width
+    return target, saved.burnin, saved.frequency, something(blocks, saved.width), saved.pass
 end
 
 function checkpoint_options(file, frequency, source, mme, hmc, staged, exchanges,
-                            starting_value, ebv, heritability, marker_samples)
-    isnothing(file) && isnothing(source) && frequency == 0 && return nothing
+                            starting_value, ebv, heritability, marker_samples,
+                            output_folder, expected_pass)
+    !(frequency isa Bool) && 0 <= frequency <= typemax(Int) ||
+        throw(ArgumentError("checkpoint_frequency must be a nonnegative integer."))
+    isnothing(file) && frequency > 0 &&
+        throw(ArgumentError("A positive checkpoint_frequency requires checkpoint writing."))
+    isnothing(file) && isnothing(source) && return nothing
+
     # validate_better_mixing already checks CPU, single trait, homogeneous
     # residuals, probit configuration, marker priors and ordered fast blocks.
-    hmc && !staged && !exchanges && isempty(mme.rndTrmVec) ||
-        throw(ArgumentError("Restart requires better_mixing=true with fixed effects only, no staged proposals or local exchanges."))
-    !ebv && !heritability && marker_samples === false ||
-        throw(ArgumentError("Restart requires outputEBV=false, output_heritability=false and output_marker_effect_samples=false."))
-    starting_value === false || throw(ArgumentError("Do not combine starting_value with a checkpoint."))
-    !(frequency isa Bool) && 0 <= frequency <= typemax(Int) &&
-        (frequency == 0 || !isnothing(file)) ||
-        throw(ArgumentError("Use a nonnegative checkpoint_frequency and supply checkpoint_file for periodic saves."))
+    supported = hmc && !staged && !exchanges && isempty(mme.rndTrmVec) &&
+                !ebv && !heritability && marker_samples === false && starting_value === false
+    if !supported
+        file === :auto && isnothing(source) && frequency == 0 && return nothing
+        throw(ArgumentError("Restart requires default packed HMC, fixed effects only, no starting_value, outputEBV=false, output_heritability=false and output_marker_effect_samples=false."))
+    end
+    automatic = file === :auto
+    automatic && (file = nothing)
     for path in (file, source)
         isnothing(path) && continue
         path isa AbstractString && !isempty(path) && isdir(dirname(abspath(path))) ||
@@ -35,7 +85,9 @@ function checkpoint_options(file, frequency, source, mme, hmc, staged, exchanges
     if !isnothing(dst) && (islink(dst) || (ispath(dst) && dst != src))
         throw(ArgumentError("Use a fresh checkpoint_file or the same path as resume_from."))
     end
-    return HMCCheckpoint(dst, Int(frequency), src, UInt8[])
+    # JWAS has selected a fresh folder, including any numeric suffix.
+    automatic && (dst = abspath(output_folder, "checkpoint.jwas"))
+    return HMCCheckpoint(dst, Int(frequency), src, UInt8[], expected_pass)
 end
 
 checkpoint_due(p, i, last) = !isnothing(p.destination) &&
@@ -103,6 +155,9 @@ function save_checkpoint!(p, mme, ycorr, iter)
             write(io, _HMC_FORMAT, p.signature)
             offset = position(io)
             write(io, zeros(UInt8, 32))
+            info = mme.MCMCinfo
+            write(io, Int64(iter), Int64(info.burnin), Int64(info.output_samples_frequency),
+                  Int64(info.block_summary.width))
             Serialization.serialize(io, state)
             flush(io)
             seek(io, offset + 32)
@@ -120,8 +175,7 @@ end
 
 function _read_checkpoint(path, signature)
     return open(path, "r") do io
-        read(io, sizeof(_HMC_FORMAT)) == codeunits(_HMC_FORMAT) ||
-            throw(ArgumentError("Unrecognized JWAS checkpoint format."))
+        format = _checkpoint_format(io)
         read(io, 32) == signature ||
             throw(ArgumentError("Incompatible checkpoint. Check data, model, priors, burn-in, output frequency, block size and runtime."))
         digest = read(io, 32)
@@ -129,7 +183,11 @@ function _read_checkpoint(path, signature)
         digest == SHA.sha256(io, 1024^2) ||
             throw(ArgumentError("Damaged or incomplete JWAS checkpoint."))
         seek(io, offset)
-        Serialization.deserialize(io)
+        schedule = format == _HMC_FORMAT ? _checkpoint_schedule(io) : nothing
+        state = Serialization.deserialize(io)
+        isnothing(schedule) || state.iter == schedule.pass ||
+            throw(ArgumentError("Checkpoint pass does not match the saved state."))
+        return state
     end
 end
 
@@ -137,6 +195,8 @@ function prepare_checkpoint!(p, mme, ycorr, w)
     p.signature = _restart_signature(mme, w)
     isnothing(p.source) && return 0
     state = _read_checkpoint(p.source, p.signature)
+    isnothing(p.expected_pass) || state.iter == p.expected_pass ||
+        throw(ArgumentError("The restart file changed while initializing the model."))
     0 < state.iter < mme.MCMCinfo.chain_length ||
         throw(ArgumentError("Increase the cumulative chain_length beyond the saved $(state.iter) outer passes."))
     mi = only(mme.M)

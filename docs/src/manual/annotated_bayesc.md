@@ -336,6 +336,7 @@ function run_chain(phenotypes, seed)
             better_mixing=true,
             chain_length=width*(500+4_000), burnin=500,
             output_samples_frequency=1, output_marker_effect_samples=false,
+            outputEBV=false, output_heritability=false,
             output_folder="fit_$(seed)")
     finally
         close(model)
@@ -355,57 +356,74 @@ end
 
 ### Continuing an HMC chain
 
-To extend a chain from 4,000 to 8,000 retained draws, keep the original
-500-pass burn-in and increase the **cumulative** `chain_length`. JWAS resumes
-at outer pass 4,501. The second folder contains only the 4,000 new draws.
-Posterior summaries cover all 8,000 draws. The `"MCMC continuation"`
-table reports the pass range, previous draw count and number of new draws.
-
-This example uses the same inputs as the four-chain example above. Restart
-support requires a single continuous trait, packed CPU annotated BayesC
-and default HMC with no random terms, staged proposals or local exchanges.
+Each fit above saves a complete `checkpoint.jwas` in its output folder at
+the end of sampling. To give chain 101 **4,000 more outer iterations**,
+rebuild the same model and use its checkpoint. Use the actual folder JWAS
+created, including any suffix it added if the requested folder already existed.
 
 ```julia
 using JWAS
 
-function fit_segment(phenotypes, retained, folder; resume_from=nothing)
-    global genotypes = get_genotypes("panel"; method="BayesC", storage=:packed,
-        annotations=A, Pi=0.99, estimatePi=true, estimate_variance=true)
-    model = build_model("y = intercept + genotypes")
-    try
-        runMCMC(model, copy(phenotypes); seed=101, compute=:cpu,
-            better_mixing=true, fast_blocks=210, burnin=500,
-            chain_length=210*(500+retained), output_samples_frequency=1,
-            outputEBV=false, output_heritability=false,
-            output_marker_effect_samples=false, output_folder=folder,
-            checkpoint_file="chain101.chk", checkpoint_frequency=500,
-            resume_from=resume_from)
-    finally
-        close(model)
-        close(genotypes)
-    end
+genotypes = get_genotypes("panel"; method="BayesC", storage=:packed,
+    annotations=A, Pi=0.99, estimatePi=true, estimate_variance=true)
+fresh_model = build_model("y = intercept + genotypes")
+try
+    out = runMCMC(fresh_model, copy(phenotypes);
+        resume_from=joinpath("fit_101", "checkpoint.jwas"),
+        additional_iterations=4_000,
+        output_folder="fit_101_next")
+    println(out["MCMC continuation"])
+finally
+    close(fresh_model)
+    close(genotypes)
 end
-
-fit_segment(phenotypes, 4_000, "chain101_first")
-fit_segment(phenotypes, 8_000, "chain101_next"; resume_from="chain101.chk")
 ```
 
-Give each chain a fresh checkpoint path. A positive `checkpoint_frequency`
-saves every specified number of outer passes and at the end. The default
-of zero saves only at the end. To resume without writing another checkpoint,
-omit both `checkpoint_file` and `checkpoint_frequency`.
+JWAS resumes at pass 4,501 and runs through pass 8,500. It restores the HMC
+settings, block width, burn-in schedule, sampling frequency and random stream.
+The 500 burn-in passes happen only once. With `output_samples_frequency=1`,
+the new folder contains 4,000 new draws and a checkpoint for the next extension.
+Posterior summaries cover all 8,000 retained draws. The `"MCMC continuation"`
+table reports the pass range and the previous and new draw counts.
 
-Load only trusted local checkpoints. Rebuild the same model with identical
-terms, priors, data, marker and individual order, and sampling frequency.
-Keep the Julia and JWAS versions, thread counts and BLAS settings unchanged.
-Use the same CPU and numerical libraries when exact reproducibility matters.
-Changing hardware can change floating-point rounding. The checkpoint restores
-the sampling stream even if you supply a new seed. Give each independent chain
-its own file and a single writer. Resuming the same file twice would duplicate
-a chain. After an interruption, use the reported pass range to avoid counting
-any draws written after the last successful checkpoint twice.
-Posterior means and diagnostic traces alone omit the last SNP effects and
-inclusion indicators, so they cannot restart a chain.
+`additional_iterations` counts outer passes directly, even with fast blocks.
+With a sampling frequency of 2, 4,000 additional passes produce 2,000 draws.
+For several independent chains, resume each from its own file. Changing the
+seed while reusing one checkpoint would duplicate the same chain.
+
+#### Checkpoint settings
+
+- `checkpoint_file=:auto` saves `checkpoint.jwas` for eligible fits. Supply
+  a private file path to select another destination. Give each file one writer.
+- `checkpoint_frequency=0` saves only at the end. Set `checkpoint_frequency=500`
+  to replace the same file every 500 outer passes and at completion.
+- `checkpoint_file=nothing` disables saving. You can still resume an existing
+  chain and finish without writing another checkpoint.
+
+Automatic saving supports a single continuous trait with packed CPU annotated
+BayesC, ordered fast blocks and `better_mixing=true`. Use fixed effects only,
+leave staged proposals and local exchanges off, and set `outputEBV=false`,
+`output_heritability=false` and `output_marker_effect_samples=false` as above.
+The short continuation call uses these settings automatically. Other fits
+skip automatic saving. An explicit request for checkpointing with an
+unsupported configuration raises an error.
+
+Use only trusted checkpoint files. Keep the model, priors, data, annotation
+and marker order, and individual order identical. Keep Julia, JWAS, thread
+counts and numerical libraries consistent. Different CPUs can change
+floating-point rounding. A checkpoint includes the last SNP effects and
+inclusion indicators needed to resume. Ordinary summary files alone cannot
+restart a chain.
+
+#### Earlier checkpoints and cumulative targets
+
+For a version 1 checkpoint, supply `resume_from` with the original sampler
+and output settings, burn-in, block width and sampling frequency. Specify
+the new **cumulative** `chain_length`. For example, at `fast_blocks=210`
+with 500 burn-in passes and one draw per pass, use
+`chain_length=210*(500+8_000)` to reach 8,000 retained draws.
+Use either `chain_length` or `additional_iterations` in a continuation,
+never both.
 
 ### Which prior does the example use?
 

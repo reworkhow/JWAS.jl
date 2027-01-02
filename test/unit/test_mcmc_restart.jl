@@ -20,9 +20,9 @@ using Test, JWAS, Random, DataFrames, CSV
                               slope_variance_prior=(shape=3.0, scale=0.08))
         fixed = BayesCProbit(intercept_mean=-1.5, intercept_sd=0.5, slope_sd=0.2)
 
-        # Open a new packed reader, create a fresh model and use a new output
-        # directory on every call. Only the checkpoint carries chain state.
-        function fit(label, passes; seed=981, cfg=learned, prefix=packed, phenotypes=data,
+        # Rebuild the model on every call. Omit the cumulative schedule entirely
+        # when testing the additional_iterations interface.
+        function fit(label, passes=nothing; seed=981, cfg=learned, prefix=packed, phenotypes=data,
                      annotations=A, width=7, burnin=4, frequency=3, kwargs...)
             folder = joinpath(root, label)
             global restart_term = get_genotypes(prefix, 0.02; storage=:packed, method="BayesC",
@@ -31,12 +31,14 @@ using Test, JWAS, Random, DataFrames, CSV
             model = nothing
             try
                 model = build_model("y = intercept + restart_term", 1.0)
-                out = runMCMC(model, copy(phenotypes); chain_length=width*passes, burnin, seed,
-                    fast_blocks=width, better_mixing=true, compute=:cpu, packed_gram_cache=nothing,
-                    output_folder=folder, output_samples_frequency=frequency,
-                    output_marker_effect_samples=false, outputEBV=false, output_heritability=false,
-                    printout_model_info=false, kwargs...)
+                options = isnothing(passes) ? (;) : (;
+                    chain_length=width*passes, burnin, seed, fast_blocks=width,
+                    better_mixing=true, compute=:cpu, packed_gram_cache=nothing,
+                    output_samples_frequency=frequency, output_marker_effect_samples=false,
+                    outputEBV=false, output_heritability=false, printout_model_info=false)
+                out = runMCMC(model, copy(phenotypes); options..., output_folder=folder, kwargs...)
                 following = rand(UInt64, 8)
+                folder = model.MCMCinfo.output_folder
                 mi = only(model.M)
                 ann = mi.annotations
                 @test length(mi.markerID) == m && allunique(mi.markerID)
@@ -52,7 +54,7 @@ using Test, JWAS, Random, DataFrames, CSV
                 traces = (samples("annotation_restart_term")[2:end],
                           samples("residual_variance")[2:end],
                           samples("marker_effects_variances_restart_term"))
-                return (; state, following, traces, moves=out["Better mixing"],
+                return (; state, following, traces, folder, moves=out["Better mixing"],
                          segment=get(out, "MCMC continuation", nothing))
             finally
                 isnothing(model) || close(model)
@@ -64,16 +66,19 @@ using Test, JWAS, Random, DataFrames, CSV
                 ((981, learned), (1162, fixed))
             a = joinpath(root, "first-$seed.chk")
             b = joinpath(root, "second-$seed.chk")
-            reference = fit("whole-$seed", 40; seed, cfg)
+            reference = fit("whole-$seed", 40; seed, cfg, checkpoint_file=nothing)
+            @test !ispath(joinpath(reference.folder, "checkpoint.jwas"))
             # The last write at pass 12 is off both the save and thinning grids.
             first_run = fit("first-$seed", 12; seed, cfg, checkpoint_file=a, checkpoint_frequency=5)
             @test isfile(a)
+            @test !ispath(joinpath(first_run.folder, "checkpoint.jwas"))
             original = read(a)
             second_run = fit("second-$seed", 26; seed=seed+1, cfg, resume_from=a,
                              checkpoint_file=b, checkpoint_frequency=0)
             @test read(a) == original
             @test isfile(b)
             last_run = fit("last-$seed", 40; seed=seed+2, cfg, resume_from=b)
+            @test isfile(joinpath(last_run.folder, "checkpoint.jwas"))
             @test isnothing(reference.segment)
             @test Tuple(only(eachrow(first_run.segment))) == (1, 12, 0, 2)
             @test Tuple(only(eachrow(second_run.segment))) == (13, 26, 2, 5)
@@ -87,6 +92,35 @@ using Test, JWAS, Random, DataFrames, CSV
                 @test length.(parts) == (2, 5, 5)
                 @test vcat(parts...) == reference.traces[i]
             end
+        end
+
+        @testset "Final save and adding outer passes with inherited thinning" begin
+            # Pass 12 is between draws. The next retained pass must be 13.
+            first_run = fit("auto", 12)
+            file = joinpath(first_run.folder, "checkpoint.jwas")
+            original = read(file)
+            @test Tuple(only(eachrow(first_run.segment))) == (1, 12, 0, 2)
+            # Reusing the label exercises JWAS's output folder suffix.
+            resumed = fit("auto"; resume_from=file, additional_iterations=14,
+                          checkpoint_frequency=5)
+            @test resumed.folder != first_run.folder
+            @test read(file) == original
+            @test Tuple(only(eachrow(resumed.segment))) == (13, 26, 2, 5)
+            next_file = joinpath(resumed.folder, "checkpoint.jwas")
+            @test isfile(next_file)
+            # End pass 26 must replace the periodic save at pass 25.
+            final = fit("auto-end"; resume_from=next_file, additional_iterations=14)
+            @test Tuple(only(eachrow(final.segment))) == (27, 40, 7, 5)
+            @test isfile(joinpath(final.folder, "checkpoint.jwas"))
+            whole = fit("auto-reference", 40; checkpoint_file=nothing)
+            @test final.state == whole.state
+            @test final.moves == whole.moves
+            @test final.following == whole.following
+            for i in eachindex(whole.traces)
+                @test vcat(first_run.traces[i], resumed.traces[i], final.traces[i]) == whole.traces[i]
+            end
+            unsupported = fit("no-auto", 12; local_exchanges=true, better_mixing_window=14)
+            @test !ispath(joinpath(unsupported.folder, "checkpoint.jwas"))
         end
 
         @testset "Reject incompatible or damaged state" begin
@@ -115,7 +149,13 @@ using Test, JWAS, Random, DataFrames, CSV
             @test_throws ArgumentError fit("truncated", 40; resume_from=broken)
             @test_throws ArgumentError fit("clobber", 40; checkpoint_file=saved)
             @test_throws ArgumentError fit("negative", 40; checkpoint_file=broken, checkpoint_frequency=-1)
-            @test_throws ArgumentError fit("missing-file", 40; checkpoint_frequency=2)
+            @test_throws ArgumentError fit("disabled", 40; checkpoint_file=nothing, checkpoint_frequency=2)
+            @test_throws ArgumentError fit("conflicting", 40; resume_from=saved, additional_iterations=28)
+            @test_throws ArgumentError fit("no-checkpoint"; additional_iterations=28)
+            for extra in (0, -1, true)
+                @test_throws ArgumentError fit("invalid-length-$extra"; resume_from=saved,
+                                               additional_iterations=extra)
+            end
             @test_throws ArgumentError fit("missing-source", 40; resume_from=joinpath(root, "absent.chk"))
             @test_throws ArgumentError fit("local", 40; checkpoint_file=joinpath(root, "local.chk"),
                                            local_exchanges=true, better_mixing_window=14)

@@ -4,10 +4,12 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
-- **Continue a packed HMC BayesC chain.** Use `checkpoint_file` and
-  `checkpoint_frequency` in `runMCMC`, then set `resume_from` and a larger
-  cumulative chain length. The initial implementation supports single-trait
-  continuous models with fixed effects and the default HMC sampler.
+- **Continue a packed HMC BayesC chain.** Supported runs now save a complete
+  `checkpoint.jwas` in their output folder at completion. In `runMCMC`,
+  supply `resume_from` and `additional_iterations=4_000` to run 4,000 more
+  outer passes with the saved schedule. A positive `checkpoint_frequency`
+  enables periodic saves. Set `checkpoint_file=nothing` to disable saving.
+  Version 1 checkpoints still support a cumulative `chain_length` target.
 
 - **Changed default for opt-in annotated BayesC.** `better_mixing=true`
   now updates the centered probit intercept by slice sampling and all

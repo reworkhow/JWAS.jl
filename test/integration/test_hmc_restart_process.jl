@@ -23,20 +23,26 @@ function run_segment(root, part)
         shuffle_annotations=true, annotation_sampler=cfg)
     model = build_model("y = intercept + process_term")
     try
-        saved = joinpath(root, part == "reference" ? "reference.chk" : "split.chk")
+        folder = joinpath(root, part)
         total = part == "first" ? 4500 : 8500
-        out = runMCMC(model, data; chain_length=210 * total, fast_blocks=210,
-            burnin=500, seed=part == "resume" ? 30 : 133001,
-            output_samples_frequency=1, output_folder=joinpath(root, part),
-            outputEBV=false, output_heritability=false, output_marker_effect_samples=false,
-            better_mixing=true, packed_gram_cache=nothing, printout_model_info=false,
-            checkpoint_file=saved, checkpoint_frequency=part == "reference" ? 0 : 500,
-            resume_from=part == "resume" ? saved : nothing)
+        out = if part == "resume"
+            # The short form restores the original sampling configuration.
+            runMCMC(model, copy(data); resume_from=joinpath(root, "first", "checkpoint.jwas"),
+                    additional_iterations=4_000, output_folder=folder)
+        else
+            runMCMC(model, copy(data); chain_length=210 * total, fast_blocks=210,
+                burnin=500, seed=133001, output_samples_frequency=1, output_folder=folder,
+                outputEBV=false, output_heritability=false, output_marker_effect_samples=false,
+                better_mixing=true, packed_gram_cache=nothing, printout_model_info=false)
+        end
         write(joinpath(root, part * ".rng"), rand(UInt64, 8))
+        @test isfile(joinpath(folder, "checkpoint.jwas"))
         @test only(out["Better mixing"].hmc_attempts) == total
         @test only(out["MCMC metadata"].retained_draws) == total - 500
         segment = only(eachrow(out["MCMC continuation"]))
         @test segment.first_pass == (part == "resume" ? 4501 : 1)
+        @test segment.last_pass == total
+        @test segment.previous_draws == (part == "resume" ? 4000 : 0)
         @test segment.new_draws == (part == "reference" ? 8000 : 4000)
         mi = only(model.M)
         @test length(mi.markerID) == m && allunique(mi.markerID) && Set(mi.markerID) == Set(snps)
@@ -54,19 +60,23 @@ if isempty(ARGS)
             cmd = Base.julia_cmd()
             project = dirname(Base.active_project())
             script = abspath(@__FILE__)
-            for part in ("first", "resume", "reference")
-                run(`$cmd --startup-file=no --project=$project --threads=2 $script $root $part`)
-            end
+            runpart(part) = run(`$cmd --startup-file=no --project=$project --threads=2 $script $root $part`)
+            saved(part) = joinpath(root, part, "checkpoint.jwas")
+            runpart("first")
+            original = read(saved("first"))
+            runpart("resume")
+            @test read(saved("first")) == original
+            runpart("reference")
             @test read(joinpath(root,"reference.rng")) == read(joinpath(root,"resume.rng"))
             # Julia uses an additional internal counter when spawning child
             # tasks. The packed workers never draw random numbers. Compare
             # the *sampling* stream and every other state field exactly.
-            signature = open(joinpath(root, "reference.chk")) do io
+            signature = open(saved("reference")) do io
                 seek(io, sizeof(JWAS._HMC_FORMAT))
                 read(io, 32)
             end
-            a = JWAS._read_checkpoint(joinpath(root, "reference.chk"), signature)
-            b = JWAS._read_checkpoint(joinpath(root, "split.chk"), signature)
+            a = JWAS._read_checkpoint(saved("reference"), signature)
+            b = JWAS._read_checkpoint(saved("resume"), signature)
             @test keys(a) == keys(b)
             for key in keys(a)
                 if key == :rng
