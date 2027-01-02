@@ -63,7 +63,7 @@ function check_chain(w,seed,target,cfg,ig)
     estimated = isnothing(cfg.slope_sd)
     ann = JWAS.MarkerAnnotations(D;probit=cfg)
     ann.coefficients .= [-0.5,0.35]
-    mix = JWAS.BetterMixing(w,ann)
+    mix = JWAS.BetterMixing(w,ann; staged_proposals=true)
     G = JWAS.Variance(0.5,8.,0.4,true,false,false)
     b,d = Float32[0.3,0.4,-0.2,0.22],Float32[1,0,1,0]
     a,q = b.*d,zeros(4)

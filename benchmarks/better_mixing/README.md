@@ -2,6 +2,10 @@
 
 ## Longer synthetic runs
 
+This historical comparison explicitly enables both `staged_proposals` and
+`local_exchanges` to reproduce the full v3.8.0 sampler. New calls with
+`better_mixing=true` alone use centered HMC without either additional move.
+
 Use one separate process and output directory per seed. From the root of the
 checkout, run the following with a locally installed project environment.
 

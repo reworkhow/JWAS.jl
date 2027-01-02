@@ -17,10 +17,10 @@ using Test, JWAS, Random, DataFrames, CSV
         A = Float64[isodd(j ÷ k) for j in 1:m, k in (1,4,7)]
         prior = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5,slope_sd=0.2)
 
-        function withmodel(f, config; estimate_variance=true, residual=true, annotations=A,
+        function withmodel(f, config; prefix=packed, estimate_variance=true, residual=true, annotations=A,
                            annotation_storage=:auto, Pi=0.985)
             options = isnothing(config) ? (;) : (; annotation_sampler=config)
-            global mixing_test_term = get_genotypes(packed,0.02; storage=:packed, method="BayesC",
+            global mixing_test_term = get_genotypes(prefix,0.02; storage=:packed, method="BayesC",
                 Pi, G_is_marker_variance=true, estimate_variance, estimatePi=true,
                 annotations, annotation_storage, options...)
             model = nothing
@@ -65,18 +65,24 @@ using Test, JWAS, Random, DataFrames, CSV
             end
             withmodel(prior) do model
                 for extra in ((;fast_blocks=false), (;fast_blocks=0), (;fast_blocks=16.0),
-                        (;better_mixing_window=0), (;better_mixing_window=m+1),
-                        (;better_mixing_window=true), (;better_mixing_window=16.5),
-                        (;better_mixing_rounds=0), (;better_mixing_rounds=-1),
-                        (;better_mixing_rounds=true), (;better_mixing_rounds=2.5),
+                        (;better_mixing=false,staged_proposals=true),
+                        (;better_mixing=false,local_exchanges=true),
+                        (;better_mixing_window=384), (;better_mixing_rounds=8),
+                        (;staged_proposals=true,better_mixing_rounds=8),
+                        (;staged_proposals=true,burnin=499),
+                        (;staged_proposals=true,better_mixing_window=m+1),
+                        ((;local_exchanges=true,better_mixing_window=w) for w in (0,m+1,true,16.5))...,
+                        ((;local_exchanges=true,better_mixing_rounds=r) for r in (0,-1,true,2.5))...,
                         (;better_mixing=false,better_mixing_window=13),
                         (;better_mixing=false,better_mixing_rounds=3),
-                        (;fast_blocks=[1,17]), (;burnin=499), (;local_bayesc=LocalBayesC()),
+                        (;fast_blocks=[1,17]), (;local_bayesc=LocalBayesC()),
                         (;compute=:metal), (;independent_blocks=true), (;double_precision=true),
                         (;heterogeneous_residuals=true), (;single_step_analysis=true))
                     @test_throws ArgumentError runMCMC(model, copy(data); merge(opts,extra)...)
                 end
                 @test_throws TypeError runMCMC(model, copy(data); opts...,better_mixing=:light)
+                @test_throws TypeError runMCMC(model, copy(data); opts...,staged_proposals=1)
+                @test_throws TypeError runMCMC(model, copy(data); opts...,local_exchanges=:on)
             end
             @test !ispath(invalid)
         end
@@ -88,8 +94,12 @@ using Test, JWAS, Random, DataFrames, CSV
             blocks = isnothing(fast_blocks) ? (;) : (;fast_blocks)
             interval = isnothing(frequency) ? (;) : (;output_samples_frequency=frequency)
             inner = (isnothing(fast_blocks) || fast_blocks === true) ? isqrt(n) : fast_blocks
-            window = get(kwargs,:better_mixing_window,384)
-            rounds = get(kwargs,:better_mixing_rounds,8)
+            staged = get(kwargs,:staged_proposals,false)
+            exchanges_on = get(kwargs,:local_exchanges,false)
+            window = staged || exchanges_on ? get(kwargs,:better_mixing_window,384) : 0
+            rounds = exchanges_on ? get(kwargs,:better_mixing_rounds,8) : 0
+            features = get(inputs,:annotations,A)
+            nmarkers = size(features,1)
             withmodel(cfg; inputs...) do model
                 original = only(model.M).annotations
                 out = runMCMC(model,copy(data); chain_length=inner*passes,burnin,seed,blocks...,
@@ -101,6 +111,7 @@ using Test, JWAS, Random, DataFrames, CSV
                 ann = mi.annotations
                 @test ann === original
                 @test only(mi.α) == only(mi.β) .* only(mi.δ)
+                @test haskey(out,"Better mixing") == get(kwargs,:better_mixing,false)
                 if haskey(out,"Better mixing")
                     resolved = something(cfg, BayesCProbit())
                     if isnothing(cfg)
@@ -116,37 +127,51 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test settings.slope_variance_prior == (isnothing(resolved.slope_sd) ?
                           expected_prior : "Fixed SD $(resolved.slope_sd)")
                     @test isfinite(ann.variance) && ann.variance > 0
-                    @test ann.mu ≈ A*ann.coefficients[2:end] .+ ann.coefficients[1]
+                    @test ann.mu ≈ features*ann.coefficients[2:end] .+ ann.coefficients[1]
                     @test mi.π ≈ JWAS._probit_exclusion.(ann.mu)
                     meta = only(eachrow(out["MCMC metadata"]))
                     @test meta.output_samples_frequency == something(frequency, 1)
                     @test (meta.effective_passes,meta.retained_draws) == (passes,div(passes-burnin,meta.output_samples_frequency))
                     summary = only(eachrow(out["Better mixing"]))
-                    @test summary.adaptation_passes == 500
+                    @test summary.staged_proposals === staged
+                    @test summary.local_exchanges === exchanges_on
+                    @test summary.adaptation_passes == (staged ? 500 : 0)
                     @test summary.inner_block_width == inner
                     @test (summary.exchange_window,summary.exchange_rounds) == (window,rounds)
                     @test summary.separate_sweep == (window % inner != 0 || (window ÷ 2) % inner != 0)
-                    @test model.MCMCinfo.fast_blocks == collect(1:inner:m)
+                    @test model.MCMCinfo.fast_blocks == collect(1:inner:nmarkers)
                     @test summary.hmc_attempts == passes
-                    @test summary.global_stages == 24 && summary.slope_stages == 8
+                    @test (summary.global_stages,summary.slope_stages) == (staged ? (24,8) : (0,0))
                     @test 0 <= summary.hmc_accepted <= passes
                     @test 0 <= summary.global_accepted <= summary.global_attempts
                     @test 0 <= summary.slope_accepted <= summary.slope_attempts
-                    if (inner,window,rounds) == (16,384,8)
+                    if staged && (inner,window,rounds) == (16,384,8)
                         @test min(summary.hmc_accepted,summary.global_accepted,summary.slope_accepted) > 0
                     end
-                    @test summary.global_attempts + summary.slope_attempts == passes-1
-                    exchanges = only(eachrow(out["Local BayesC"]))
-                    @test (exchanges.width,exchanges.rounds,exchanges.local_passes) == (window,rounds,passes-1)
-                    # For 393 markers, widths 384 and 13 give equal window counts on either origin.
-                    @test exchanges.attempts == cld(m,window)*rounds*(passes-1)
-                    rule = out["Better mixing slopes"]
-                    @test rule.slope == 1:3
-                    @test rule.prevalence ≈ vec(sum(A,dims=1)) ./ m
-                    @test sum(rule.probability) ≈ 1 && minimum(rule.probability) >= 0.05/3
-                    @test all(0 .<= rule.center .<= 1) && all(0.06 .<= rule.step .<= 0.2)
+                    @test summary.global_attempts + summary.slope_attempts == (staged ? passes-1 : 0)
+                    @test haskey(out,"Local BayesC") == (staged || exchanges_on)
+                    if staged || exchanges_on
+                        exchanges = only(eachrow(out["Local BayesC"]))
+                        @test (exchanges.width,exchanges.rounds) == (window,rounds)
+                        @test exchanges.local_passes == (exchanges_on ? passes-1 : 0)
+                        # For 393 markers, widths 384 and 13 give equal window counts on either origin.
+                        @test exchanges.attempts == cld(nmarkers,window)*rounds*(passes-1)
+                        @test 0 <= exchanges.changes <= exchanges.attempts
+                    end
+                    @test haskey(out,"Better mixing slopes") == staged
+                    rule = get(out,"Better mixing slopes",nothing)
+                    if staged
+                        @test rule.slope == 1:3
+                        @test rule.prevalence ≈ vec(sum(features,dims=1)) ./ nmarkers
+                        @test sum(rule.probability) ≈ 1 && minimum(rule.probability) >= 0.05/3
+                        @test all(0 .<= rule.center .<= 1) && all(0.06 .<= rule.step .<= 0.2)
+                    end
                     for name in ("Better mixing","Better mixing slopes","Better mixing prior")
-                        @test CSV.read(joinpath(folder, replace(name," "=>"_")*".txt"),DataFrame) == out[name]
+                        path = joinpath(folder, replace(name," "=>"_")*".txt")
+                        @test isfile(path) == haskey(out,name)
+                        if haskey(out,name)
+                            @test CSV.read(path,DataFrame) == out[name]
+                        end
                     end
                     draws = CSV.read(joinpath(folder,"MCMC_samples_annotation_mixing_test_term.txt"),DataFrame)
                     @test nrow(draws) == meta.retained_draws
@@ -154,7 +179,7 @@ using Test, JWAS, Random, DataFrames, CSV
                     @test last(draws.slope_variance) == ann.variance
                     @test isfile(joinpath(folder,"MCMC_samples_pi_mixing_test_term.txt")) == !resolved.compact
                     @test model.MCMCinfo.marker_trace.parameter_row_bytes ==
-                          (length(ann.coefficients)+3)*26 + (resolved.compact ? 0 : m*26+1)
+                          (length(ann.coefficients)+3)*26 + (resolved.compact ? 0 : nmarkers*26+1)
                     if isnothing(resolved.slope_sd)
                         @test allunique(draws.slope_variance)
                         @test all(x -> isfinite(x) && x > 0, draws.slope_variance)
@@ -177,15 +202,47 @@ using Test, JWAS, Random, DataFrames, CSV
                 return (files=Dict(name=>read(joinpath(folder,name)) for name in readdir(folder)),next=next)
             end
         end
+        full = (;better_mixing=true,staged_proposals=true,local_exchanges=true)
+        @testset "HMC defaults and independent optional moves" begin
+            for (label, options, notice) in (
+                ("hmc", (;better_mixing=true), nothing),
+                ("staged", (;better_mixing=true,staged_proposals=true,better_mixing_window=13),
+                 "Staged joint proposals are enabled."),
+                ("local", (;better_mixing=true,local_exchanges=true),
+                 "Local SNP exchanges are enabled."),
+                ("both", full, "Staged joint proposals and local SNP exchanges are enabled."))
+                burnin = get(options,:staged_proposals,false) ? 500 : 2
+                logs, result = Test.collect_test_logs() do
+                    fit(label,nothing,burnin+12; options...,burnin)
+                end
+                messages = filter(log -> occursin(r"^(Staged joint proposals|Local SNP exchanges)",
+                                                   string(log.message)), logs)
+                if isnothing(notice)
+                    @test isempty(messages)
+                    @test result == fit("both_off",nothing,14;better_mixing=true,burnin,
+                                        staged_proposals=false,local_exchanges=false)
+                else
+                    @test length(messages) == 1
+                    @test only(messages).level == Base.CoreLogging.Info
+                    @test startswith(only(messages).message,notice)
+                end
+            end
+            # No implicit constraint on the marker count from a disabled 384-SNP window.
+            small = joinpath(root,"small.csv")
+            CSV.write(small,hcat(DataFrame(ID=ids),DataFrame(X[:,1:41],markers[1:41])))
+            prefix = prepare_packed_genotypes(small;quality_control=false,output_prefix=joinpath(root,"smallG"))
+            fit("small",nothing,14;better_mixing=true,fast_blocks=nothing,burnin=2,
+                inputs=(;prefix,annotations=A[1:41,:]))
+        end
         @testset "Fast blocks and exchange windows resolve independently" begin
-            defaults = fit("defaults",prior,512;better_mixing=true)
-            @test defaults == fit("explicit_defaults",prior,512;better_mixing=true,
+            defaults = fit("defaults",prior,512;full...)
+            @test defaults == fit("explicit_defaults",prior,512;full...,
                                     better_mixing_window=384,better_mixing_rounds=8)
-            automatic = fit("automatic",prior,512;better_mixing=true,fast_blocks=true)
-            @test automatic == fit("omitted",prior,512;better_mixing=true,fast_blocks=nothing,frequency=nothing)
-            @test automatic == fit("sqrt",prior,512;better_mixing=true,fast_blocks=isqrt(n))
-            fit("crossing",nothing,512;better_mixing=true,fast_blocks=210)
-            fit("narrow_window",prior,512;better_mixing=true,fast_blocks=16,
+            automatic = fit("automatic",prior,512;full...,fast_blocks=true)
+            @test automatic == fit("omitted",prior,512;full...,fast_blocks=nothing,frequency=nothing)
+            @test automatic == fit("sqrt",prior,512;full...,fast_blocks=isqrt(n))
+            fit("crossing",nothing,512;full...,fast_blocks=210)
+            fit("narrow_window",prior,512;full...,fast_blocks=16,
                 better_mixing_window=13,better_mixing_rounds=3)
         end
         @testset "Automatic prior matches an explicit BayesCProbit()" begin
@@ -211,18 +268,18 @@ using Test, JWAS, Random, DataFrames, CSV
         end
         @testset "Fresh workspace, fixed adaptation boundary, reproducibility" begin
             estimated = BayesCProbit(intercept_mean=-2.1,intercept_sd=0.5)
-            e = fit("estimated",estimated,524;better_mixing=true)
-            @test e == fit("estimated_repeat",estimated,524;better_mixing=true)
-            short = fit("short",prior,512;better_mixing=true)
-            long = fit("long",prior,524;better_mixing=true)
+            e = fit("estimated",estimated,524;full...)
+            @test e == fit("estimated_repeat",estimated,524;full...)
+            short = fit("short",prior,512;full...)
+            long = fit("long",prior,524;full...)
             @test short.rule == long.rule
             @test short.draws == long.draws[1:12,:]
-            @test long == fit("repeat",prior,524;better_mixing=true)
-            thinned = fit("thinned",prior,524;better_mixing=true,burnin=504,frequency=4)
+            @test long == fit("repeat",prior,524;full...)
+            thinned = fit("thinned",prior,524;full...,burnin=504,frequency=4)
             @test thinned.rule == long.rule
             @test thinned.draws == long.draws[8:4:24,:]
             @test thinned.next == long.next
-            @test fit("newseed",prior,524;better_mixing=true,seed=178).draws != long.draws
+            @test fit("newseed",prior,524;full...,seed=178).draws != long.draws
         end
         @testset "Default equals false, with and without an explicit prior" begin
             for (i,cfg) in enumerate((nothing,prior,BayesCProbit()))

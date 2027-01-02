@@ -17,13 +17,34 @@ function mixing_local_config(window, rounds)
     return LocalBayesC(width=Int(width), rounds=Int(count), every=1)
 end
 
+function mixing_window_config(staged, exchanges, window, rounds)
+    if !staged && !exchanges
+        isnothing(window) || throw(ArgumentError(
+            "better_mixing_window requires local_exchanges=true or staged_proposals=true."))
+    end
+    exchanges || isnothing(rounds) || throw(ArgumentError(
+        "better_mixing_rounds requires local_exchanges=true."))
+    return staged || exchanges ? mixing_local_config(window, rounds) : nothing
+end
+
+function mixing_info(staged, exchanges)
+    if staged && exchanges
+        @info "Staged joint proposals and local SNP exchanges are enabled. These experimental moves may improve mixing for some parameters but can substantially increase time per iteration. Start with HMC alone and compare effective sample size per unit of time."
+    elseif staged
+        @info "Staged joint proposals are enabled. They may improve mixing for marker variance but increase time per iteration. Check convergence and effective sample size per unit of time."
+    elseif exchanges
+        @info "Local SNP exchanges are enabled. They may help chains move between correlated SNPs but increase time per iteration. Faster overall convergence is not guaranteed."
+    end
+    return nothing
+end
+
 function validate_better_mixing(mme, device, fast_blocks, independent_blocks,
-                                cfg, burnin, heterogeneous_residuals, causal_structure)
+                                cfg, staged, burnin, heterogeneous_residuals, causal_structure)
     validate_local_bayesc(cfg, mme, device, fast_blocks, independent_blocks; mixing=true)
     !heterogeneous_residuals && causal_structure === false ||
         throw(ArgumentError("better_mixing requires homogeneous residuals and no SEM."))
-    burnin >= MIXING_WARMUP || throw(ArgumentError(
-        "better_mixing needs at least $MIXING_WARMUP burn-in outer passes for adaptation."))
+    !staged || burnin >= MIXING_WARMUP || throw(ArgumentError(
+        "staged_proposals=true requires at least $MIXING_WARMUP burn-in outer passes for adaptation."))
     mi = only(mme.M)
     mi.stream_backend.centered && mi.estimatePi && mi.G.estimate_variance &&
         !mi.G.estimate_scale && mme.R.estimate_variance || throw(ArgumentError(
@@ -59,11 +80,11 @@ end
 
 # Allow for an all-unique design in the memory guard. This includes grouped
 # indices, centered setup matrices and the largest intermediate ladder.
-function better_mixing_bytes(mi, width)
+function better_mixing_bytes(mi, cfg, staged)
     m = Int128(mi.nMarkers)
     p = Int128(size(mi.annotations.design_matrix,2))
-    return staged_bayesc_bytes(mi.nObs, m, m, width, MIXING_GLOBAL_STAGES) +
-           sizeof(Float64) * (m*(5p + 12) + 10p*p + 20p)
+    bytes = sizeof(Float64) * (m*(5p + 12) + 10p*p + 20p)
+    return staged ? bytes + staged_bayesc_bytes(mi.nObs, m, m, cfg.width, MIXING_GLOBAL_STAGES) : bytes
 end
 
 # The first 100 passes are transient. Before each subsequent path record
@@ -123,18 +144,19 @@ end
 
 struct BetterMixing
     coefficients::CenteredProbit
-    bridge::StagedBayesC
-    tuning::MixingTuning
+    bridge::Union{Nothing,StagedBayesC}
+    tuning::Union{Nothing,MixingTuning}
     attempts::Vector{Int}
     accepted::Vector{Int}
 end
 
-function BetterMixing(w::PackedLocalBayesC, ann::ProbitAnnotations)
+function BetterMixing(w::PackedLocalBayesC, ann::ProbitAnnotations; staged_proposals=false)
     g = ProbitGroups(ann.design_matrix)
     st = CenteredProbit(g, ann.probit)
-    bridge = StagedBayesC(w, g, MIXING_GLOBAL_STAGES)
+    bridge = staged_proposals ? StagedBayesC(w, g, MIXING_GLOBAL_STAGES) : nothing
+    tuning = staged_proposals ? MixingTuning(st.shift) : nothing
     ann.groups = g
-    return BetterMixing(st, bridge, MixingTuning(st.shift), zeros(Int,2), zeros(Int,2))
+    return BetterMixing(st, bridge, tuning, zeros(Int,2), zeros(Int,2))
 end
 
 function _mixing_direction(rng, t)
@@ -152,6 +174,7 @@ function _mixing_direction(rng, t)
 end
 
 function mixing_path!(s::BetterMixing, w, mi, r, vare)
+    isnothing(s.bridge) && return nothing
     pass = w.sweep
     # The first ordinary pass initializes both indicators and probabilities.
     pass == 1 && return nothing
@@ -178,7 +201,9 @@ end
 
 function mixing_report!(out, s, ann, workspace)
     t = s.tuning
-    t.frozen || error("better_mixing adaptation did not complete.")
+    staged = !isnothing(t)
+    exchanges = workspace.local_exchanges
+    staged && !t.frozen && error("Staged proposal adaptation did not complete.")
     cfg = ann.probit
     prior = if isnothing(cfg.slope_sd)
         ig = _slope_variance_prior(cfg; better_mixing=true)
@@ -191,13 +216,16 @@ function mixing_report!(out, s, ann, workspace)
     out["Better mixing prior"] = DataFrame(intercept_mean=[cfg.intercept_mean],
         intercept_sd=[cfg.intercept_sd], slope_variance_prior=[prior])
     out["Better mixing"] = DataFrame(
-        adaptation_passes=[MIXING_WARMUP], inner_block_width=[workspace.inner],
-        exchange_window=[workspace.config.width], exchange_rounds=[workspace.config.rounds],
+        staged_proposals=[staged], local_exchanges=[exchanges],
+        adaptation_passes=[staged ? MIXING_WARMUP : 0], inner_block_width=[workspace.inner],
+        exchange_window=[isnothing(workspace.config) ? 0 : workspace.config.width],
+        exchange_rounds=[exchanges ? workspace.config.rounds : 0],
         separate_sweep=[!isnothing(workspace.fast)],
         hmc_attempts=[ann.groups.moves[1]], hmc_accepted=[ann.groups.moves[2]],
-        global_stages=[MIXING_GLOBAL_STAGES], global_attempts=[s.attempts[1]],
-        global_accepted=[s.accepted[1]], slope_stages=[MIXING_SLOPE_STAGES],
+        global_stages=[staged ? MIXING_GLOBAL_STAGES : 0], global_attempts=[s.attempts[1]],
+        global_accepted=[s.accepted[1]], slope_stages=[staged ? MIXING_SLOPE_STAGES : 0],
         slope_attempts=[s.attempts[2]], slope_accepted=[s.accepted[2]])
+    staged || return nothing
     out["Better mixing slopes"] = DataFrame(
         slope=collect(eachindex(t.probability)), prevalence=s.coefficients.shift,
         probability=t.probability, center=t.center, step=t.step)

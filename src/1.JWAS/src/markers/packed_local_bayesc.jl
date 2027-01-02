@@ -20,7 +20,7 @@ struct LocalBayesC
     end
 end
 
-function validate_local_bayesc(cfg::LocalBayesC, mme, device, fast_blocks, independent_blocks;
+function validate_local_bayesc(cfg::Union{Nothing,LocalBayesC}, mme, device, fast_blocks, independent_blocks;
                                mixing=false)
     (device === :cpu && !independent_blocks && mme.nModels==1 &&
      mme.M != 0 && length(mme.M)==1 && only(mme.M).storage_mode===:stream &&
@@ -28,12 +28,12 @@ function validate_local_bayesc(cfg::LocalBayesC, mme, device, fast_blocks, indep
         throw(ArgumentError("LocalBayesC requires a single continuous trait and one ordered packed CPU BayesC term."))
     if mixing
         m = only(mme.M).nMarkers
-        cfg.width <= m || throw(ArgumentError(
+        isnothing(cfg) || cfg.width <= m || throw(ArgumentError(
             "better_mixing_window ($(cfg.width)) cannot exceed the marker count ($m). Set a smaller window."))
         (fast_blocks === true || (fast_blocks isa Integer && 0 < fast_blocks < m)) ||
             throw(ArgumentError("better_mixing requires fast_blocks=true or a positive integer smaller than the marker count."))
     else
-        (fast_blocks isa Integer && !(fast_blocks isa Bool) && fast_blocks>0 &&
+        (!isnothing(cfg) && fast_blocks isa Integer && !(fast_blocks isa Bool) && fast_blocks>0 &&
          cfg.width % fast_blocks == 0 && cfg.width <= only(mme.M).nMarkers) ||
             throw(ArgumentError("LocalBayesC width must be a multiple of an integer fast_blocks size and cannot exceed the marker count."))
     end
@@ -130,7 +130,8 @@ end
 local_projection_workers(width) = VERSION >= v"1.10" ? min(width, Threads.nthreads()) : 1
 
 mutable struct PackedLocalBayesC
-    config::LocalBayesC
+    config::Union{Nothing,LocalBayesC}
+    local_exchanges::Bool
     inner::Int
     plain::CPUPackedFastBlockWorkspace
     shifted::CPUPackedFastBlockWorkspace
@@ -155,11 +156,26 @@ function local_bayesc_starts(m, width, inner; mixing=false)
     return a, b, fast
 end
 
-function packed_local_bytes(b, cfg, inner; mixing=false)
-    a,c,fast = local_bayesc_starts(b.nMarkers,cfg.width,inner; mixing)
-    result = cpu_fast_block_workspace_bytes(b,a) + local_bayesc_scratch_bytes(cfg.width)
-    result += sizeof(PackedScoreQuad)*256*local_projection_workers(max(cfg.width,inner))
-    result += 2*sizeof(Float64)*max(inner-cfg.width,0)
+# HMC alone uses the same packed projections and Gibbs kernel as the optional
+# moves, with just the ordered Gibbs grid and no exchange grid.
+function _packed_bayesc_grids(m, cfg, inner, mixing)
+    if isnothing(cfg)
+        starts = collect(1:inner:m)
+        return starts, starts, nothing
+    end
+    return local_bayesc_starts(m,cfg.width,inner; mixing)
+end
+
+function packed_local_bytes(b, cfg, inner; mixing=false, local_exchanges=!isnothing(cfg))
+    a,c,fast = _packed_bayesc_grids(b.nMarkers,cfg,inner,mixing)
+    width = isnothing(cfg) ? inner : max(cfg.width,inner)
+    result = cpu_fast_block_workspace_bytes(b,a)
+    result += sizeof(PackedScoreQuad)*256*local_projection_workers(width)
+    if local_exchanges
+        result += local_bayesc_scratch_bytes(cfg.width) + 2*sizeof(Float64)*(width-cfg.width)
+    else
+        result += 2*sizeof(Float64)*width
+    end
     result += Int128(length(a))*sizeof(Int)
     if c !== a
         result += last(fast_block_gram_shape(b,c))*sizeof(Float32) + Int128(length(c))*sizeof(Int)
@@ -170,8 +186,9 @@ function packed_local_bytes(b, cfg, inner; mixing=false)
     return result
 end
 
-function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache; mixing=false)
-    first, shifted, starts = local_bayesc_starts(b.nMarkers,cfg.width,inner; mixing)
+function PackedLocalBayesC(b, cfg::Union{Nothing,LocalBayesC}, inner::Int, cache;
+                          mixing=false, local_exchanges=!isnothing(cfg))
+    first, shifted, starts = _packed_bayesc_grids(b.nMarkers,cfg,inner,mixing)
     a = make_cpu_fast_block_workspace(b,first,cache)
     # Reuse all decode and projection buffers. Only the two sets of within-
     # window cross-products and the partition origins have to be distinct.
@@ -193,13 +210,11 @@ function PackedLocalBayesC(b, cfg::LocalBayesC, inner::Int, cache; mixing=false)
             fastcache = cache isa AbstractString ? string(cache,".fast") : cache
             fast = make_cpu_fast_block_workspace(b,starts,fastcache)
         end
-        width = max(cfg.width,inner)
+        width = isnothing(cfg) ? inner : max(cfg.width,inner)
         lookups = [packed_score_buffer() for _ in 1:local_projection_workers(width)]
-        scratch = LocalBayesCScratch(cfg.width)
-        # Only these two vectors are also used as log probabilities for Gibbs.
-        resize!(scratch.h, width)
-        resize!(scratch.logodds, width)
-        return PackedLocalBayesC(cfg,inner,a,c,fast,scratch,lookups,0,0,0,0)
+        # A fused Gibbs scan may span several blocks, even without Local.
+        scratch = LocalBayesCScratch(width; exchange_width=local_exchanges ? cfg.width : 0)
+        return PackedLocalBayesC(cfg,local_exchanges,inner,a,c,fast,scratch,lookups,0,0,0,0)
     catch
         isnothing(fast) || fast === a || release_cpu_buffers!(fast)
         release_cpu_buffers!(a)
@@ -226,7 +241,7 @@ function cpu_local_bayesc_sweep!(state::PackedLocalBayesC,r,R,V,α,β,δ,norms,q
     state.sweep += 1
     # The ordinary first sweep replaces JWAS's placeholder indicators. Even
     # when skipping the auxiliary step, update every marker and the residual.
-    active = state.sweep>1 && (state.sweep-2) % state.config.every == 0
+    active = state.local_exchanges && state.sweep>1 && (state.sweep-2) % state.config.every == 0
     state.local_passes += active
     w = active && rand(Bool) ? state.shifted : state.plain
     if isnothing(state.fast)

@@ -46,6 +46,7 @@ include("markers/packed_local_bayesc.jl")
 include("MCMC/centered_probit.jl")
 include("MCMC/staged_bayesc.jl")
 include("MCMC/better_mixing.jl")
+include("MCMC/checkpoint.jl")
 include("markers/BayesianAlphabet/BayesR.jl")
 include("markers/BayesianAlphabet/BayesC0L.jl")
 include("markers/BayesianAlphabet/GBLUP.jl")
@@ -98,58 +99,62 @@ function validate_fast_block_starts(block_starts::AbstractVector{<:Integer}, nma
 end
 
 """
-    runMCMC(model::MME,df::DataFrame;
-            #Data
-            heterogeneous_residuals           = false,
-            #MCMC
-            chain_length::Integer             = 100,
-            starting_value                    = false,
-            burnin::Integer                   = 0,
-            output_samples_frequency::Union{Nothing,Integer} = nothing,
-            update_priors_frequency::Integer  = 0,
-            #Methods
-            single_step_analysis            = false, #parameters for single-step analysis
-            pedigree                        = false, #parameters for single-step analysis
-            fitting_J_vector                = true,  #parameters for single-step analysis
-            categorical_trait               = false,
-            censored_trait                  = false,
-            causal_structure                = false,
-            mega_trait                      = false,
-            missing_phenotypes              = true,
-            constraint                      = false,
-            #Genomic Prediction
-            outputEBV                       = true,
-            output_heritability             = true,
-            prediction_equation             = false,
-            #MISC
-            seed                            = false,
-            printout_model_info             = true,
-            printout_frequency              = chain_length+1,
-            big_memory                      = false,
-            double_precision                = infer_run_double_precision(model),
-            better_mixing::Bool             = false,
-            better_mixing_window            = nothing,
-            better_mixing_rounds            = nothing,
-            fast_blocks                     = better_mixing,
-            independent_blocks              = false,
-            shared_genotypes                = :auto,
-            compute::Symbol                 = :cpu,
-            packed_block_size::Int           = 256,
-            packed_gram_cache                = :auto,
-            local_bayesc                    = nothing,
-            memory_guard                    = :error,
-            memory_guard_ratio              = 0.80,
-            ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
-            output_folder                     = "results",
-            output_marker_effect_samples::Union{Bool,Nothing} = nothing,
-            marker_trace_frequency::Union{Nothing,Integer} = nothing,
-            marker_trace_format::Symbol        = :text,
-            disk_guard_ratio::Real             = 0.80,
-            output_samples_for_all_parameters = false,
-            ##for deprecated JWAS
-            methods                         = "conventional (no markers)",
-            Pi                              = nothing,
-            estimatePi                      = false)
+    runMCMC(model::MME, df::DataFrame;
+        #Data
+        heterogeneous_residuals           = false,
+        #MCMC
+        resume_from                       = nothing,
+        additional_iterations::Union{Nothing,Integer} = nothing,
+        chain_length::Union{Nothing,Integer} = nothing,
+        starting_value                    = false,
+        burnin::Union{Nothing,Integer}      = nothing,
+        output_samples_frequency::Union{Nothing,Integer} = nothing,
+        update_priors_frequency::Integer  = 0,
+        #Methods
+        single_step_analysis            = false,
+        pedigree                        = false,
+        fitting_J_vector                = true,
+        categorical_trait               = false,
+        censored_trait                  = false,
+        causal_structure                = false,
+        missing_phenotypes              = true,
+        #Genomic Prediction
+        outputEBV                       = isnothing(resume_from),
+        output_heritability             = isnothing(resume_from),
+        prediction_equation             = false,
+        #MISC
+        seed                            = false,
+        printout_model_info             = true,
+        printout_frequency              = nothing,
+        big_memory                      = false,
+        double_precision                = infer_run_double_precision(model),
+        checkpoint_file                 = :auto,
+        checkpoint_frequency::Integer   = 0,
+        better_mixing::Bool             = !isnothing(resume_from),
+        staged_proposals::Bool          = false,
+        local_exchanges::Bool           = false,
+        better_mixing_window            = nothing,
+        better_mixing_rounds            = nothing,
+        fast_blocks                     = isnothing(additional_iterations) ? better_mixing : nothing,
+        independent_blocks              = false,
+        shared_genotypes                = :auto,
+        compute::Symbol                 = :cpu,
+        packed_block_size::Int           = 256,
+        packed_gram_cache                = :auto,
+        local_bayesc                    = nothing,
+        memory_guard                    = :error,
+        memory_guard_ratio              = 0.80,
+        ##MCMC samples (defaut to marker effects and hyperparametes (variance components))
+        output_folder                     = "results",
+        output_marker_effect_samples::Union{Bool,Nothing} = isnothing(resume_from) ? nothing : false,
+        marker_trace_frequency::Union{Nothing,Integer} = nothing,
+        marker_trace_format::Symbol        = :text,
+        disk_guard_ratio::Real             = 0.80,
+        output_samples_for_all_parameters = false,
+        ##for deprecated JWAS
+        methods                         = "conventional (no markers)",
+        Pi                              = nothing,
+        estimatePi                      = false)
 
 **Run MCMC for Bayesian Linear Mixed Models with or without estimation of variance components.**
 
@@ -219,19 +224,34 @@ end
     Both devices read the same packed file. The original keyword `packed_compute`
     remains supported. If you supply both names, their values must agree.
   * `packed_block_size` sets the tile width for ordinary Metal sweeps.
-  * `better_mixing=false` keeps the specified sampler and priors. The experimental
-    `true` option combines centered HMC, local marker exchanges and staged joint
-    moves. It requires single-trait packed CPU BayesC with binary annotations,
-    ordered fast blocks and at least 500 burn-in passes. Omitting `fast_blocks`
+  * Fresh fits default to `chain_length=100` and `burnin=0`. Default packed
+    HMC with fixed effects only and EBV, heritability and marker traces off
+    saves `checkpoint.jwas` at completion. Set `checkpoint_file=nothing` to
+    opt out or a positive `checkpoint_frequency` for periodic saves.
+  * Rebuild the same model and use `resume_from="results/checkpoint.jwas"`
+    with `additional_iterations=4000` to add 4,000 outer passes. This inherits
+    burn-in, thinning and block width. Summaries stay cumulative. Load only
+    trusted files. See [Continuing an HMC chain](@ref).
+  * `better_mixing=false` keeps the specified sampler and priors. With
+    `better_mixing=true`, JWAS groups identical annotation profiles, integrates
+    out the liabilities, slice samples the centered intercept and jointly updates
+    the slopes with HMC. This requires single-trait packed CPU BayesC with binary
+    annotations and ordered fast blocks. Omitting `fast_blocks`
     with mixing enabled selects `true` (automatic width). Supply a positive
     integer to fix the width. Without an explicit annotation sampler,
     `true` uses `BayesCProbit()` with a standard Normal intercept
     and an inverse-gamma(3, 0.08) prior for the shared slope variance.
     An explicit slope variance prior or fixed slope SD takes precedence.
     See [Annotated BayesC](@ref) for restrictions and diagnostics.
-  * `better_mixing_window` sets the local exchange window in SNPs (default 384).
-    It can cross fast-block boundaries. `better_mixing_rounds` sets the number
-    of exchange attempts per window (default 8). Both require `better_mixing=true`.
+  * `staged_proposals=true` adds joint proposals for marker states, marker
+    variance and annotation parameters. Adaptation requires at least 500 burn-in
+    passes. `local_exchanges=true` adds joint updates of nearby marker sets.
+    Both default to `false` and require `better_mixing=true`. Each adds work
+    per pass and may not reduce time to convergence. Enable both to reproduce
+    the v3.8.0 sampler.
+  * `better_mixing_window` sets the SNP window for either optional move
+    (default 384), independently of the Gibbs block width. Set
+    `better_mixing_rounds` only for local exchanges (default 8 per window).
   * `local_bayesc=LocalBayesC()` adds local marker-set updates to the ordered
     single-trait packed CPU BayesC sweep. The default `nothing` leaves it unchanged.
     An explicit Gram cache path uses a second file with suffix `.shifted` when
@@ -248,9 +268,11 @@ function runMCMC(mme::MME,df;
                 #Data
                 heterogeneous_residuals           = false,
                 #MCMC
-                chain_length::Integer             = 100,
+                resume_from                       = nothing,
+                additional_iterations::Union{Nothing,Integer} = nothing,
+                chain_length::Union{Nothing,Integer} = nothing,
                 starting_value                    = false,
-                burnin::Integer                   = 0,
+                burnin::Union{Nothing,Integer}      = nothing,
                 output_samples_frequency::Union{Nothing,Integer} = nothing,
                 update_priors_frequency::Integer  = 0,
                 #Methods
@@ -262,19 +284,23 @@ function runMCMC(mme::MME,df;
                 # constraint                      = false,
                 RRM                             = false, #  RRM -> false or a matrix (Phi: orthogonalized time covariates)
                 #Genomic Prediction
-                outputEBV                       = true,
-                output_heritability             = true,
+                outputEBV                       = isnothing(resume_from),
+                output_heritability             = isnothing(resume_from),
                 prediction_equation             = false,
                 #MISC
                 seed                            = false,
                 printout_model_info             = true,
-                printout_frequency              = chain_length+1,
+                printout_frequency              = nothing,
                 big_memory                      = false,
                 double_precision                = infer_run_double_precision(mme),
-                better_mixing::Bool             = false,
+                checkpoint_file                 = :auto,
+                checkpoint_frequency::Integer   = 0,
+                better_mixing::Bool             = !isnothing(resume_from),
+                staged_proposals::Bool          = false,
+                local_exchanges::Bool           = false,
                 better_mixing_window            = nothing,
                 better_mixing_rounds            = nothing,
-                fast_blocks                     = better_mixing,
+                fast_blocks                     = isnothing(additional_iterations) ? better_mixing : nothing,
                 shared_genotypes::Union{Bool,Symbol} = :auto,
                 independent_blocks              = false,
                 compute::Union{Nothing,Symbol}   = nothing,
@@ -286,7 +312,7 @@ function runMCMC(mme::MME,df;
                 memory_guard_ratio::Float64     = 0.80,
                 #MCMC samples (defaut to marker effects and hyperparametes (variance componets))
                 output_folder                     = "results",
-                output_marker_effect_samples::Union{Bool,Nothing} = nothing,
+                output_marker_effect_samples::Union{Bool,Nothing} = isnothing(resume_from) ? nothing : false,
                 marker_trace_frequency::Union{Nothing,Integer} = nothing,
                 marker_trace_format::Symbol        = :text,
                 disk_guard_ratio::Real             = 0.80,
@@ -300,6 +326,16 @@ function runMCMC(mme::MME,df;
                 categorical_trait               = false,  #this has been moved to build_model()
                 censored_trait                  = false)  #this has been moved to build_model()
 
+    expected_pass = nothing
+    if isnothing(additional_iterations)
+        chain_length = something(chain_length, 100)
+        burnin = something(burnin, 0)
+    else
+        chain_length, burnin, output_samples_frequency, fast_blocks, expected_pass =
+            continuation_schedule(resume_from, additional_iterations, chain_length,
+                                  burnin, output_samples_frequency, fast_blocks)
+    end
+    isnothing(printout_frequency) && (printout_frequency = chain_length + 1)
     iszero(update_priors_frequency) ||
         throw(ArgumentError("Updating priors from the same MCMC chain is unsupported. Use update_priors_frequency=0."))
     if compute !== nothing && packed_compute !== nothing && compute !== packed_compute
@@ -343,15 +379,20 @@ function runMCMC(mme::MME,df;
     automatic_probit = nothing
     if better_mixing
         isnothing(local_bayesc) || throw(ArgumentError(
-            "better_mixing already includes local exchanges. Use better_mixing_window and better_mixing_rounds."))
-        local_bayesc = mixing_local_config(better_mixing_window, better_mixing_rounds)
+            "Use local_exchanges=true instead of local_bayesc with better_mixing=true."))
+        local_bayesc = mixing_window_config(staged_proposals, local_exchanges,
+                                             better_mixing_window, better_mixing_rounds)
         automatic_probit = validate_better_mixing(mme, device, fast_blocks, independent_blocks,
-            local_bayesc, burnin, heterogeneous_residuals, causal_structure)
+            local_bayesc, staged_proposals, burnin, heterogeneous_residuals, causal_structure)
+    elseif staged_proposals || local_exchanges
+        throw(ArgumentError("staged_proposals and local_exchanges require better_mixing=true."))
     elseif !isnothing(better_mixing_window) || !isnothing(better_mixing_rounds)
         throw(ArgumentError("better_mixing_window and better_mixing_rounds require better_mixing=true."))
     elseif !isnothing(local_bayesc)
         validate_local_bayesc(local_bayesc, mme, device, fast_blocks, independent_blocks)
     end
+    use_packed_scan = better_mixing || !isnothing(local_bayesc)
+    exchange_enabled = better_mixing ? local_exchanges : !isnothing(local_bayesc)
     if device === :metal
         if isdefined(Base, :get_extension)
             metal_extension = Base.get_extension(@__MODULE__, :JWASMetalExt)
@@ -434,6 +475,9 @@ function runMCMC(mme::MME,df;
         output_folder = myfolder*string(folderi)
         folderi += 1
     end
+    restart = checkpoint_options(checkpoint_file, checkpoint_frequency, resume_from,
+        mme, better_mixing, staged_proposals, local_exchanges, starting_value,
+        outputEBV, output_heritability, output_marker_effect_samples, output_folder, expected_pass)
     ############################################################################
     # Save MCMC arguments in MCMCinfo
     ############################################################################
@@ -638,11 +682,11 @@ function runMCMC(mme::MME,df;
                     cpu_ordinary_workspace_bytes(Mi.stream_backend)
                 elseif metal_extension === nothing
                     starts = mme.MCMCinfo.fast_blocks
-                    workspace_bytes = isnothing(local_bayesc) ?
-                        cpu_fast_block_workspace_bytes(Mi.stream_backend, starts) :
+                    workspace_bytes = use_packed_scan ?
                         packed_local_bytes(Mi.stream_backend, local_bayesc, schedule.block_summary.width;
-                                           mixing=better_mixing)
-                    better_mixing && (workspace_bytes += better_mixing_bytes(Mi, local_bayesc.width))
+                                           mixing=better_mixing, local_exchanges=exchange_enabled) :
+                        cpu_fast_block_workspace_bytes(Mi.stream_backend, starts)
+                    better_mixing && (workspace_bytes += better_mixing_bytes(Mi, local_bayesc, staged_proposals))
                     if packed_multitrait
                         width, _ = fast_block_gram_shape(Mi.stream_backend, starts)
                         workspace_bytes += 2 * sizeof(Float64) * Int128(width) * mme.nModels
@@ -702,9 +746,9 @@ function runMCMC(mme::MME,df;
                 packed_gram_cache = AutoGramCache(disk_guard_ratio, output_folder,
                                                  trace.estimated_bytes + trace.parameter_bytes)
             end
-            setup_seconds = @elapsed packed_workspace = if !isnothing(local_bayesc)
+            setup_seconds = @elapsed packed_workspace = if use_packed_scan
                 PackedLocalBayesC(backend, local_bayesc, schedule.block_summary.width, packed_gram_cache;
-                                  mixing=better_mixing)
+                                  mixing=better_mixing, local_exchanges=exchange_enabled)
             elseif metal_extension === nothing
                 make_cpu_fast_block_workspace(backend, mme.MCMCinfo.fast_blocks, packed_gram_cache)
             elseif packed_multitrait
@@ -724,20 +768,23 @@ function runMCMC(mme::MME,df;
             if better_mixing
                 with_mixing_annotations(mme, automatic_probit) do
                     ann = only(mme.M).annotations
-                    mixing = BetterMixing(packed_workspace, ann)
-                    mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
+                    mixing = BetterMixing(packed_workspace, ann; staged_proposals)
+                    mixing_info(staged_proposals, local_exchanges)
+                    mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing, restart)
                     mixing_report!(mme.output, mixing, ann, packed_workspace)
                 end
             else
                 mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace)
             end
-            if packed_workspace isa PackedLocalBayesC
+            if packed_workspace isa PackedLocalBayesC && !isnothing(packed_workspace.config)
                 w = packed_workspace
                 mme.output["Local BayesC"] = DataFrame(
-                    width=[w.config.width], rounds=[w.config.rounds], every=[w.config.every],
+                    width=[w.config.width], rounds=[w.local_exchanges ? w.config.rounds : 0],
+                    every=[w.local_exchanges ? w.config.every : 0],
                     sweeps=[w.sweep], local_passes=[w.local_passes], attempts=[w.attempts],
                     changes=[w.changes], setup_seconds=[setup_seconds],
-                    workspace_bytes=[packed_local_bytes(w.plain.backend, w.config, w.inner; mixing=better_mixing)])
+                    workspace_bytes=[packed_local_bytes(w.plain.backend, w.config, w.inner;
+                        mixing=better_mixing, local_exchanges=w.local_exchanges)])
             end
         finally
             if packed_workspace isa Union{CPUPackedOrdinaryWorkspace,CPUPackedFastBlockWorkspace,PackedLocalBayesC}

@@ -34,7 +34,8 @@ exclusive with a fixed `slope_sd`. The prior does not include the intercept.
 binary annotations. `:mean` uses a slice step for the mean inclusion
 probability and a Hamiltonian slope update at fixed mean inclusion, with
 the same binary design and priors as `:slice`. `:liability` uses truncated normal augmentation. The default
-`:auto` selects `:slice` unless `runMCMC` explicitly enables `better_mixing`. Each
+`:auto` selects `:slice` unless `runMCMC` explicitly enables `better_mixing`,
+which uses a centered intercept slice and joint HMC for the slopes. Each
 outer pass performs `sweeps` conditional updates given the same marker states.
 Save the coefficient trace directly. Use `compact=false` to also save the
 per-marker probability trace. Without an explicit configuration, `better_mixing=true`
