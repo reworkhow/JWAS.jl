@@ -128,6 +128,7 @@ println()
             include(joinpath(@__DIR__, "unit", "test_staged_bayesc.jl"))
             include(joinpath(@__DIR__, "unit", "test_mixing_schedule.jl"))
             include(joinpath(@__DIR__, "unit", "test_better_mixing.jl"))
+            include(joinpath(@__DIR__, "unit", "test_mcmc_restart.jl"))
         end
 
         @testset "Annotated BayesR" begin

@@ -46,6 +46,7 @@ include("markers/packed_local_bayesc.jl")
 include("MCMC/centered_probit.jl")
 include("MCMC/staged_bayesc.jl")
 include("MCMC/better_mixing.jl")
+include("MCMC/checkpoint.jl")
 include("markers/BayesianAlphabet/BayesR.jl")
 include("markers/BayesianAlphabet/BayesC0L.jl")
 include("markers/BayesianAlphabet/GBLUP.jl")
@@ -127,6 +128,9 @@ end
             printout_frequency              = chain_length+1,
             big_memory                      = false,
             double_precision                = infer_run_double_precision(model),
+            checkpoint_file                 = nothing,
+            checkpoint_frequency::Integer   = 0,
+            resume_from                     = nothing,
             better_mixing::Bool             = false,
             staged_proposals::Bool          = false,
             local_exchanges::Bool           = false,
@@ -221,6 +225,13 @@ end
     Both devices read the same packed file. The original keyword `packed_compute`
     remains supported. If you supply both names, their values must agree.
   * `packed_block_size` sets the tile width for ordinary Metal sweeps.
+  * For packed HMC BayesC with fixed effects only, set `checkpoint_file` to a
+    new private path. `checkpoint_frequency` counts outer passes (zero saves
+    only at the end). With `resume_from`, rebuild the same model, keep the
+    original burn-in and sampling frequency, and increase the cumulative
+    `chain_length`. Only open trusted JWAS restart files. Disable EBVs,
+    heritability, marker effect traces, local exchanges and staged proposals.
+    Each segment writes new draws and cumulative posterior summaries.
   * `better_mixing=false` keeps the specified sampler and priors. With
     `better_mixing=true`, JWAS groups identical annotation profiles, integrates
     out the liabilities, slice samples the centered intercept and jointly updates
@@ -280,6 +291,9 @@ function runMCMC(mme::MME,df;
                 printout_frequency              = chain_length+1,
                 big_memory                      = false,
                 double_precision                = infer_run_double_precision(mme),
+                checkpoint_file                 = nothing,
+                checkpoint_frequency::Integer   = 0,
+                resume_from                     = nothing,
                 better_mixing::Bool             = false,
                 staged_proposals::Bool          = false,
                 local_exchanges::Bool           = false,
@@ -368,6 +382,9 @@ function runMCMC(mme::MME,df;
     end
     use_packed_scan = better_mixing || !isnothing(local_bayesc)
     exchange_enabled = better_mixing ? local_exchanges : !isnothing(local_bayesc)
+    restart = checkpoint_options(checkpoint_file, checkpoint_frequency, resume_from,
+        mme, better_mixing, staged_proposals, local_exchanges, starting_value,
+        outputEBV, output_heritability, output_marker_effect_samples)
     if device === :metal
         if isdefined(Base, :get_extension)
             metal_extension = Base.get_extension(@__MODULE__, :JWASMetalExt)
@@ -742,7 +759,7 @@ function runMCMC(mme::MME,df;
                     ann = only(mme.M).annotations
                     mixing = BetterMixing(packed_workspace, ann; staged_proposals)
                     mixing_info(staged_proposals, local_exchanges)
-                    mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing)
+                    mme.output = MCMC_BayesianAlphabet(mme, df; packed_workspace, mixing, restart)
                     mixing_report!(mme.output, mixing, ann, packed_workspace)
                 end
             else

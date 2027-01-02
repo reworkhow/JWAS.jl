@@ -1,7 +1,7 @@
 ################################################################################
 #MCMC for RR-BLUP, GBLUP, BayesABC, and conventional (no markers) methods
 ################################################################################
-function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
+function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing, restart=nothing)
     ############################################################################
     chain_length             = mme.MCMCinfo.chain_length
     burnin                   = mme.MCMCinfo.burnin
@@ -152,6 +152,7 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
     ############################################################################
     outfile = Dict{String,IOStream}()
     causal_structure_outfile = nothing
+    completed = 0
     try
         if causal_structure != false
             # wArray already has the starting location and marker effects removed.
@@ -165,7 +166,11 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
     if mme.pedTrmVec!=0
         polygenic_pos = findfirst(i -> i.randomType=="A", mme.rndTrmVec)
     end
-    @showprogress desc="running MCMC ..." for iter=1:chain_length
+    # Initialize all transient buffers before loading the saved transition state.
+    if !isnothing(restart)
+        completed = prepare_checkpoint!(restart, mme, ycorr, packed_workspace)
+    end
+    @showprogress desc="running MCMC ..." for iter=(completed+1):chain_length
         ########################################################################
         # 0. Categorical and censored traits
         ########################################################################
@@ -397,6 +402,10 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
         ########################################################################
         # 3.2 Printout
         ########################################################################
+        if !isnothing(restart) && checkpoint_due(restart, iter, chain_length)
+            foreach(flush, values(outfile))
+            save_checkpoint!(restart, mme, ycorr, iter)
+        end
         if iter%mme.MCMCinfo.printout_frequency==0 && iter>burnin
             println("\nPosterior means at iteration: ",iter)
             println("Residual variance: ",round.(mme.meanVare,digits=6))
@@ -422,5 +431,11 @@ function MCMC_BayesianAlphabet(mme,df; packed_workspace=nothing, mixing=nothing)
                          mme.pedTrmVec!=0 ? mme.G0Mean : false,
                          mme.solMean2,mme.meanVare2,
                          mme.pedTrmVec!=0 ? mme.G0Mean2 : false)
+    if !isnothing(restart)
+        previous = div(max(0,completed-burnin), output_samples_frequency)
+        total = div(chain_length-burnin, output_samples_frequency)
+        output["MCMC continuation"] = DataFrame(first_pass=[completed+1],
+            last_pass=[chain_length], previous_draws=[previous], new_draws=[total-previous])
+    end
     return output
 end

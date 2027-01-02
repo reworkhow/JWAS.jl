@@ -353,6 +353,60 @@ finally
 end
 ```
 
+### Continuing an HMC chain
+
+To extend a chain from 4,000 to 8,000 retained draws, keep the original
+500-pass burn-in and increase the **cumulative** `chain_length`. JWAS resumes
+at outer pass 4,501. The second folder contains only the 4,000 new draws.
+Posterior summaries cover all 8,000 draws. The `"MCMC continuation"`
+table reports the pass range, previous draw count and number of new draws.
+
+This example uses the same inputs as the four-chain example above. Restart
+support requires a single continuous trait, packed CPU annotated BayesC
+and default HMC with no random terms, staged proposals or local exchanges.
+
+```julia
+using JWAS
+
+function fit_segment(phenotypes, retained, folder; resume_from=nothing)
+    global genotypes = get_genotypes("panel"; method="BayesC", storage=:packed,
+        annotations=A, Pi=0.99, estimatePi=true, estimate_variance=true)
+    model = build_model("y = intercept + genotypes")
+    try
+        runMCMC(model, copy(phenotypes); seed=101, compute=:cpu,
+            better_mixing=true, fast_blocks=210, burnin=500,
+            chain_length=210*(500+retained), output_samples_frequency=1,
+            outputEBV=false, output_heritability=false,
+            output_marker_effect_samples=false, output_folder=folder,
+            checkpoint_file="chain101.chk", checkpoint_frequency=500,
+            resume_from=resume_from)
+    finally
+        close(model)
+        close(genotypes)
+    end
+end
+
+fit_segment(phenotypes, 4_000, "chain101_first")
+fit_segment(phenotypes, 8_000, "chain101_next"; resume_from="chain101.chk")
+```
+
+Give each chain a fresh checkpoint path. A positive `checkpoint_frequency`
+saves every specified number of outer passes and at the end. The default
+of zero saves only at the end. To resume without writing another checkpoint,
+omit both `checkpoint_file` and `checkpoint_frequency`.
+
+Load only trusted local checkpoints. Rebuild the same model with identical
+terms, priors, data, marker and individual order, and sampling frequency.
+Keep the Julia and JWAS versions, thread counts and BLAS settings unchanged.
+Use the same CPU and numerical libraries when exact reproducibility matters.
+Changing hardware can change floating-point rounding. The checkpoint restores
+the sampling stream even if you supply a new seed. Give each independent chain
+its own file and a single writer. Resuming the same file twice would duplicate
+a chain. After an interruption, use the reported pass range to avoid counting
+any draws written after the last successful checkpoint twice.
+Posterior means and diagnostic traces alone omit the last SNP effects and
+inclusion indicators, so they cannot restart a chain.
+
 ### Which prior does the example use?
 
 JWAS samples the raw probit intercept under a standard Normal prior,

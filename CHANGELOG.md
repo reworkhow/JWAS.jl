@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- **Continue a packed HMC BayesC chain.** Use `checkpoint_file` and
+  `checkpoint_frequency` in `runMCMC`, then set `resume_from` and a larger
+  cumulative chain length. The initial implementation supports single-trait
+  continuous models with fixed effects and the default HMC sampler.
+
 - **Changed default for opt-in annotated BayesC.** `better_mixing=true`
   now updates the centered probit intercept by slice sampling and all
   annotation slopes jointly by Hamiltonian Monte Carlo (HMC), with the
